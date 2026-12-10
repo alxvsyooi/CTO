@@ -1,0 +1,204 @@
+// Страница клиента: карта, список СТО, запись
+
+let STATIONS = [];
+let NOW = null; // текущие дата и час по Казахстану (от сервера)
+const markers = {}; // id СТО → маркер на карте
+
+// ----- Карта -----
+const map = L.map("map").setView([48.0, 67.5], 5);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 18,
+  attribution: "© OpenStreetMap"
+}).addTo(map);
+map.setMaxBounds([[38, 44], [58, 90]]);
+
+const COLORS = { free: "#1a8a3e", busy: "#c0392b", closed: "#8a919e" };
+function markerIcon(code) {
+  return L.divIcon({
+    className: "",
+    html: `<div style="width:18px;height:18px;border-radius:50%;background:${COLORS[code]};border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)"></div>`,
+    iconSize: [18, 18],
+    iconAnchor: [9, 9]
+  });
+}
+
+// ----- Фильтры -----
+const el = id => document.getElementById(id);
+["city", "service", "free-only"].forEach(id => el(id).addEventListener("change", render));
+el("search").addEventListener("input", render);
+
+async function load() {
+  const data = await api("/api/stations");
+  STATIONS = data.stations;
+  NOW = data.now;
+
+  fillSelect(el("city"), [...new Set(STATIONS.map(s => s.city))].sort());
+  fillSelect(el("service"), [...new Set(STATIONS.flatMap(s => s.services.map(x => x.name)))].sort());
+  render();
+}
+
+function fillSelect(select, values) {
+  const keep = select.value;
+  select.length = 1; // оставляем только «Все ...»
+  values.forEach(v => select.add(new Option(v, v)));
+  select.value = keep;
+}
+
+function filtered() {
+  const city = el("city").value;
+  const service = el("service").value;
+  const q = el("search").value.trim().toLowerCase();
+  return STATIONS.filter(s =>
+    (!city || s.city === city) &&
+    (!service || s.services.some(x => x.name === service)) &&
+    (!q || (s.name + " " + s.address).toLowerCase().includes(q)) &&
+    (!el("free-only").checked || s.status.code === "free")
+  );
+}
+
+function render() {
+  const list = filtered();
+  el("found").textContent = "Найдено СТО: " + list.length;
+
+  // Маркеры
+  Object.values(markers).forEach(m => m.remove());
+  list.forEach(s => {
+    const m = L.marker([s.lat, s.lng], { icon: markerIcon(s.status.code) }).addTo(map);
+    m.bindPopup(`
+      <b>${esc(s.name)}</b><br>${esc(s.city)}, ${esc(s.address)}<br>
+      <span class="status ${s.status.code}" style="display:inline-block;margin:6px 0">${esc(s.status.text)}</span><br>
+      <button class="btn small" onclick="openBooking(${s.id})">Записаться</button>
+      <button class="btn small secondary" onclick="showCard(${s.id})">Подробнее</button>`);
+    markers[s.id] = m;
+  });
+
+  // Если выбран город — приближаем карту к нему
+  if (el("city").value && list.length) {
+    map.fitBounds(L.latLngBounds(list.map(s => [s.lat, s.lng])).pad(0.3), { maxZoom: 13 });
+  }
+
+  // Карточки
+  const box = el("stations");
+  if (!list.length) {
+    box.innerHTML = '<p class="muted">Ничего не найдено</p>';
+    return;
+  }
+  box.innerHTML = list.map(s => `
+    <div class="card" id="card-${s.id}">
+      <h3>${esc(s.name)}</h3>
+      <p class="muted">📍 ${esc(s.city)}, ${esc(s.address)}</p>
+      <p class="muted">🕒 ${hoursText(s)} · 📞 ${esc(s.phone)}</p>
+      <span class="status ${s.status.code}">${esc(s.status.text)}</span>
+      <div class="tags">${s.services.map(x =>
+        `<span class="tag">${esc(x.name)} — от ${formatPrice(x.price)}</span>`).join("")}</div>
+      <div class="row">
+        <button class="btn secondary" onclick="showOnMap(${s.id})">На карте</button>
+        <button class="btn" onclick="openBooking(${s.id})">Записаться</button>
+      </div>
+    </div>`).join("");
+}
+
+function showOnMap(id) {
+  const s = STATIONS.find(x => x.id === id);
+  map.setView([s.lat, s.lng], 15);
+  markers[id].openPopup();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function showCard(id) {
+  const card = el("card-" + id);
+  document.querySelectorAll(".card.highlight").forEach(c => c.classList.remove("highlight"));
+  card.classList.add("highlight");
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// ----- Запись -----
+let current = { station: null, date: null, hour: null };
+
+function openBooking(id) {
+  if (!ME) return goLogin();
+  const s = STATIONS.find(x => x.id === id);
+  current = { station: s, date: NOW.date, hour: null };
+  el("m-name").textContent = s.name;
+  el("m-address").textContent = "📍 " + s.city + ", " + s.address + " · 🕒 " + hoursText(s) + " · 📞 " + s.phone;
+  el("m-desc").textContent = s.description || "";
+  el("m-error").textContent = "";
+
+  const sel = el("m-service");
+  sel.innerHTML = '<option value="">Выберите услугу</option>' +
+    s.services.map(x => `<option value="${esc(x.name)}">${esc(x.name)} — от ${formatPrice(x.price)}</option>`).join("");
+  const wanted = el("service").value;
+  if (s.services.some(x => x.name === wanted)) sel.value = wanted;
+
+  renderDates();
+  renderSlots();
+  el("modal").hidden = false;
+}
+
+el("modal-close").addEventListener("click", () => (el("modal").hidden = true));
+el("modal").addEventListener("click", e => { if (e.target === el("modal")) el("modal").hidden = true; });
+
+function renderDates() {
+  const box = el("m-dates");
+  box.innerHTML = "";
+  for (let i = 0; i < 14; i++) {
+    const key = addDays(NOW.date, i);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip" + (key === current.date ? " active" : "");
+    b.textContent = (i === 0 ? "Сегодня" : i === 1 ? "Завтра" : dayName(key)) + " " + key.slice(8) + "." + key.slice(5, 7);
+    b.onclick = () => { current.date = key; current.hour = null; renderDates(); renderSlots(); };
+    box.appendChild(b);
+  }
+}
+
+async function renderSlots() {
+  const box = el("m-slots");
+  box.innerHTML = '<span class="muted small">Загрузка...</span>';
+  const data = await api(`/api/stations/${current.station.id}/slots?date=${current.date}`);
+  if (!data.slots.some(s => s.free)) {
+    box.innerHTML = '<span class="muted small">На этот день свободного времени нет</span>';
+    return;
+  }
+  box.innerHTML = "";
+  data.slots.forEach(slot => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "slot " + (slot.free ? "free" : "taken") + (slot.hour === current.hour ? " selected" : "");
+    b.textContent = pad(slot.hour) + ":00";
+    b.disabled = !slot.free;
+    b.title = slot.free ? `Свободно боксов: ${data.boxes - slot.taken}` : "Занято";
+    b.onclick = () => { current.hour = slot.hour; renderSlots(); };
+    box.appendChild(b);
+  });
+}
+
+el("booking-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const form = e.target;
+  const errBox = el("m-error");
+  if (!el("m-service").value) return (errBox.textContent = "Выберите услугу");
+  if (current.hour === null) return (errBox.textContent = "Выберите время");
+  try {
+    await api("/api/bookings", "POST", {
+      station_id: current.station.id,
+      date: current.date,
+      hour: current.hour,
+      service: el("m-service").value,
+      car: form.car.value,
+      note: form.note.value
+    });
+    form.reset();
+    el("modal").hidden = true;
+    showToast(`Готово! Вы записаны на ${formatDate(current.date)} в ${pad(current.hour)}:00. Статус — в «Мои записи».`);
+    load();
+  } catch (err) {
+    errBox.textContent = err.message;
+    renderSlots();
+  }
+});
+
+// ----- Старт -----
+initHeader("index").then(load);
+// Обновляем статусы каждую минуту
+setInterval(load, 60000);

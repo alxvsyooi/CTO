@@ -1,0 +1,126 @@
+"""База данных (SQLite): создание таблиц и тестовые данные."""
+import json
+import random
+import sqlite3
+from datetime import timedelta
+
+from werkzeug.security import generate_password_hash
+
+DB_PATH = "data.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    phone TEXT UNIQUE NOT NULL,          -- только цифры, например 77011234567
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'client', -- client / owner / admin
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS stations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    city TEXT NOT NULL,
+    address TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    open_hour INTEGER NOT NULL DEFAULT 9,
+    close_hour INTEGER NOT NULL DEFAULT 20,
+    boxes INTEGER NOT NULL DEFAULT 1,     -- сколько машин обслуживают одновременно
+    services TEXT NOT NULL DEFAULT '[]',  -- JSON: [{"name": "...", "price": 5000}]
+    approved INTEGER NOT NULL DEFAULT 0,  -- 1 = проверено админом и видно клиентам
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS bookings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    station_id INTEGER NOT NULL REFERENCES stations(id),
+    user_id INTEGER REFERENCES users(id), -- NULL = клиент «с улицы», добавлен владельцем
+    date TEXT NOT NULL,                   -- 2026-12-10
+    hour INTEGER NOT NULL,                -- 14 = 14:00
+    service TEXT NOT NULL,
+    car TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',   -- new / confirmed / done / cancelled
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_bookings_slot ON bookings(station_id, date, hour);
+"""
+
+
+def connect():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db(today):
+    """Создаёт таблицы. Если база пустая — добавляет демо-данные."""
+    conn = connect()
+    conn.executescript(SCHEMA)
+    if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
+        seed(conn, today)
+    conn.commit()
+    conn.close()
+
+
+def add_user(conn, phone, name, password, role):
+    cur = conn.execute(
+        "INSERT INTO users (phone, name, password_hash, role) VALUES (?, ?, ?, ?)",
+        (phone, name, generate_password_hash(password), role),
+    )
+    return cur.lastrowid
+
+
+def seed(conn, today):
+    add_user(conn, "77000000000", "Администратор", "admin123", "admin")
+    owner = add_user(conn, "77010000001", "Владелец (демо)", "owner123", "owner")
+    add_user(conn, "77020000002", "Клиент (демо)", "client123", "client")
+
+    S = lambda *pairs: json.dumps([{"name": n, "price": p} for n, p in pairs], ensure_ascii=False)
+    stations = [
+        ("Мотор-Сервис", "Алматы", "пр. Абая, 120", "+7 701 111 22 33", 43.2389, 76.8897, 9, 21, 3,
+         S(("ТО и замена масла", 8000), ("Диагностика", 5000), ("Ремонт ходовой", 15000), ("Шиномонтаж", 6000))),
+        ("АКПП-Мастер", "Алматы", "ул. Толе би, 286", "+7 701 222 33 44", 43.2470, 76.8520, 9, 20, 1,
+         S(("Ремонт АКПП", 60000), ("Замена масла в АКПП", 25000), ("Диагностика", 5000))),
+        ("Гараж №1", "Астана", "пр. Мангилик Ел, 30", "+7 702 333 44 55", 51.1280, 71.4300, 8, 20, 2,
+         S(("Шиномонтаж", 6000), ("Развал-схождение", 9000), ("Ремонт ходовой", 15000))),
+        ("ЭлектроАвто", "Шымкент", "ул. Тауке хана, 15", "+7 705 444 55 66", 42.3170, 69.5900, 10, 19, 1,
+         S(("Автоэлектрика", 7000), ("Диагностика", 5000), ("Установка сигнализации", 30000))),
+        ("Кузов-Про", "Караганда", "пр. Бухар Жырау, 50", "+7 707 555 66 77", 49.8050, 73.0900, 9, 18, 2,
+         S(("Кузовной ремонт", 40000), ("Покраска элемента", 35000), ("Полировка", 20000))),
+        ("Быстрый Пит-стоп", "Актобе", "пр. Абилкайыр хана, 60", "+7 708 666 77 88", 50.2840, 57.1660, 0, 24, 4,
+         S(("ТО и замена масла", 8000), ("Шиномонтаж", 6000), ("Мойка", 3000), ("Диагностика", 5000))),
+        ("Нефтяник Авто", "Атырау", "ул. Сатпаева, 20", "+7 701 777 88 99", 47.1050, 51.9200, 9, 20, 2,
+         S(("ТО и замена масла", 9000), ("Ремонт двигателя", 80000), ("Диагностика", 6000))),
+        ("Иртыш Сервис", "Павлодар", "ул. Торайгырова, 64", "+7 702 888 99 00", 52.2870, 76.9670, 9, 19, 2,
+         S(("Шиномонтаж", 5000), ("Ремонт ходовой", 14000), ("Автоэлектрика", 7000))),
+    ]
+    ids = []
+    for st in stations:
+        cur = conn.execute(
+            """INSERT INTO stations (owner_id, name, city, address, phone, lat, lng,
+               open_hour, close_hour, boxes, services, approved)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+            (owner, *st),
+        )
+        ids.append((cur.lastrowid, st[6], st[7], st[8]))  # id, открытие, закрытие, боксы
+
+    # Случайные записи «других клиентов» на неделю вперёд, чтобы было видно занятость
+    rnd = random.Random(42)
+    for station_id, open_h, close_h, boxes in ids:
+        for d in range(7):
+            day = (today + timedelta(days=d)).isoformat()
+            for hour in range(max(open_h, 8), min(close_h, 22)):
+                for _ in range(boxes):
+                    if rnd.random() < 0.35:
+                        conn.execute(
+                            """INSERT INTO bookings (station_id, user_id, date, hour, service, note, status)
+                               VALUES (?, NULL, ?, ?, 'Демо-запись', 'клиент с улицы', 'confirmed')""",
+                            (station_id, day, hour),
+                        )

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Вход — АвтоСервис KZ</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#1d2330">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <main>
+    <div class="panel auth-box">
+      <div class="tabs">
+        <button class="active" data-tab="login">Вход</button>
+        <button data-tab="register">Регистрация</button>
+      </div>
+
+      <form id="login-form" class="form">
+        <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
+        <input name="password" type="password" placeholder="Пароль" required>
+        <p class="error" id="login-error"></p>
+        <button class="btn">Войти</button>
+      </form>
+
+      <form id="register-form" class="form" hidden>
+        <input name="name" placeholder="Ваше имя" required>
+        <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
+        <input name="password" type="password" placeholder="Пароль (от 6 символов)" required minlength="6">
+        <label class="checkbox"><input type="checkbox" name="is_owner"> Я владелец СТО (хочу добавить свой сервис)</label>
+        <p class="error" id="register-error"></p>
+        <button class="btn">Зарегистрироваться</button>
+      </form>
+    </div>
+  </main>
+
+  <script src="/js/common.js"></script>
+  <script>
+    initHeader("");
+
+    const next = new URLSearchParams(location.search).get("next") || "index.html";
+    // Пускаем только на свои страницы, чтобы ссылкой нельзя было увести на чужой сайт
+    const goNext = user => {
+      if (next.startsWith("/") && !next.startsWith("//")) location.href = next;
+      else location.href = user.role === "owner" ? "owner.html" : "index.html";
+    };
+
+    document.querySelectorAll(".tabs button").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b === btn));
+        document.getElementById("login-form").hidden = btn.dataset.tab !== "login";
+        document.getElementById("register-form").hidden = btn.dataset.tab !== "register";
+      };
+    });
+
+    document.getElementById("login-form").onsubmit = async e => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        goNext(await api("/api/login", "POST", { phone: f.phone.value, password: f.password.value }));
+      } catch (err) {
+        document.getElementById("login-error").textContent = err.message;
+      }
+    };
+
+    document.getElementById("register-form").onsubmit = async e => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        goNext(await api("/api/register", "POST", {
+          name: f.name.value, phone: f.phone.value, password: f.password.value, is_owner: f.is_owner.checked
+        }));
+      } catch (err) {
+        document.getElementById("register-error").textContent = err.message;
+      }
+    };
+  </script>
+</body>
+</html>

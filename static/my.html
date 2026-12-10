@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Мои записи — АвтоСервис KZ</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#1d2330">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <main>
+    <h1>Мои записи</h1>
+    <div id="list"></div>
+  </main>
+
+  <script src="/js/common.js"></script>
+  <script>
+    async function load() {
+      const list = await api("/api/bookings/my");
+      const box = document.getElementById("list");
+      if (!list.length) {
+        box.innerHTML = '<p class="muted">У вас пока нет записей. <a href="index.html">Найти СТО</a></p>';
+        return;
+      }
+      box.innerHTML = list.map(b => `
+        <div class="item">
+          <div>
+            <strong>${esc(b.station_name)}</strong> — ${esc(b.service)}<br>
+            <span class="muted">${formatDate(b.date)} в ${pad(b.hour)}:00 · ${esc(b.city)}, ${esc(b.address)} · 📞 ${esc(b.station_phone)}</span><br>
+            <span class="muted small">🚗 ${esc(b.car)}${b.note ? " · " + esc(b.note) : ""}</span>
+          </div>
+          <div class="row" style="flex:0 0 auto;align-items:center">
+            <span class="pill ${b.status}">${STATUS_NAMES[b.status]}</span>
+            ${["new", "confirmed"].includes(b.status)
+              ? `<button class="btn small secondary" onclick="cancel(${b.id})">Отменить</button>` : ""}
+          </div>
+        </div>`).join("");
+    }
+
+    async function cancel(id) {
+      if (!confirm("Отменить запись?")) return;
+      await api(`/api/bookings/${id}/cancel`, "POST");
+      showToast("Запись отменена");
+      load();
+    }
+
+    initHeader("my").then(me => (me ? load() : goLogin()));
+  </script>
+</body>
+</html>

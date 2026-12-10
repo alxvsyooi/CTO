@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Кабинет СТО — АвтоСервис KZ</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#1d2330">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <main>
+    <div class="filters">
+      <h1 style="margin:0;flex:1">Кабинет СТО</h1>
+      <select id="station-select" style="flex:0 1 260px"></select>
+      <button class="btn secondary" id="add-station">+ Добавить СТО</button>
+    </div>
+
+    <div id="pending" class="banner" hidden>
+      ⏳ СТО на проверке у администратора. Клиенты увидят его после одобрения.
+    </div>
+
+    <div class="tabs" id="tabs">
+      <button class="active" data-tab="schedule">📅 Расписание и записи</button>
+      <button data-tab="settings">⚙️ Данные СТО</button>
+    </div>
+
+    <!-- Расписание -->
+    <section id="tab-schedule" class="panel">
+      <div id="dates" class="chips" style="margin-bottom:12px"></div>
+      <div id="schedule"></div>
+    </section>
+
+    <!-- Настройки / новое СТО -->
+    <section id="tab-settings" class="panel" hidden>
+      <h2 id="settings-title">Данные СТО</h2>
+      <form id="station-form" class="form">
+        <div class="row">
+          <label>Название<input name="name" required></label>
+          <label>Телефон<input name="phone" required></label>
+        </div>
+        <div class="row">
+          <label>Город<input name="city" required list="cities"></label>
+          <label>Адрес<input name="address" required></label>
+        </div>
+        <datalist id="cities">
+          <option>Алматы</option><option>Астана</option><option>Шымкент</option><option>Караганда</option>
+          <option>Актобе</option><option>Атырау</option><option>Павлодар</option><option>Усть-Каменогорск</option>
+          <option>Семей</option><option>Тараз</option><option>Костанай</option><option>Кызылорда</option>
+          <option>Уральск</option><option>Петропавловск</option><option>Актау</option><option>Туркестан</option>
+        </datalist>
+        <label>Описание<textarea name="description" rows="2" placeholder="Коротко о сервисе"></textarea></label>
+        <div class="row">
+          <label>Открытие (час)<input name="open_hour" type="number" min="0" max="23" required></label>
+          <label>Закрытие (час)<input name="close_hour" type="number" min="1" max="24" required></label>
+          <label>Боксов (машин одновременно)<input name="boxes" type="number" min="1" max="50" required></label>
+        </div>
+        <label>Расположение — нажмите на карту, чтобы поставить точку</label>
+        <div id="pick-map" class="map-small"></div>
+        <div class="row">
+          <label>Широта<input name="lat" required readonly></label>
+          <label>Долгота<input name="lng" required readonly></label>
+        </div>
+        <label>Услуги и цены (₸)</label>
+        <div id="services" class="form"></div>
+        <button type="button" class="btn secondary" id="add-service">+ Добавить услугу</button>
+        <p class="error" id="form-error"></p>
+        <button class="btn" id="save-btn">Сохранить</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/owner.js"></script>
+</body>
+</html>
