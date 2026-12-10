@@ -1,0 +1,175 @@
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: #f3f5f8;
+  color: #1d2330;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 24px;
+  background: #1d2330;
+  color: #fff;
+}
+.logo { font-size: 20px; font-weight: 700; }
+
+.nav-btn {
+  background: transparent;
+  color: #c9d1e0;
+  border: 1px solid #3a4459;
+  border-radius: 8px;
+  padding: 8px 14px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.nav-btn.active { background: #ff7a1a; border-color: #ff7a1a; color: #fff; }
+
+.badge {
+  background: #fff;
+  color: #1d2330;
+  border-radius: 10px;
+  padding: 0 7px;
+  font-size: 12px;
+  margin-left: 4px;
+}
+
+main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+.filters input[type="text"], .filters select { flex: 1 1 220px; }
+
+input, select {
+  padding: 10px 12px;
+  border: 1px solid #ccd3df;
+  border-radius: 8px;
+  font-size: 15px;
+  background: #fff;
+}
+.checkbox { display: flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.card {
+  background: #fff;
+  border-radius: 12px;
+  padding: 18px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.card h3 { margin: 0; font-size: 18px; }
+.card-top { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+.rating { color: #e6a100; font-weight: 600; white-space: nowrap; }
+
+.status { font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 20px; align-self: start; }
+.status.free { background: #e3f7e9; color: #1a8a3e; }
+.status.busy { background: #fde8e8; color: #c0392b; }
+.status.closed { background: #eceff3; color: #6b7280; }
+
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { background: #eef2f8; padding: 3px 9px; border-radius: 6px; font-size: 12px; }
+
+.muted { color: #6b7280; margin: 0; }
+.small { font-size: 12px; }
+
+.btn {
+  background: #ff7a1a;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 11px 16px;
+  font-size: 15px;
+  cursor: pointer;
+  margin-top: auto;
+}
+.btn:hover { background: #e96a0c; }
+.btn.secondary { background: #eceff3; color: #1d2330; }
+.btn.secondary:hover { background: #dfe3ea; }
+
+/* Модальное окно */
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 10;
+}
+.modal[hidden], .toast[hidden] { display: none; }
+.modal-box {
+  background: #fff;
+  border-radius: 14px;
+  padding: 24px;
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  position: relative;
+}
+.modal-box h2 { margin: 0 0 4px; }
+.modal-box h3 { font-size: 15px; margin: 18px 0 8px; }
+.close {
+  position: absolute; top: 12px; right: 12px;
+  border: none; background: none; font-size: 20px; cursor: pointer;
+}
+
+.chips, .slots { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip, .slot {
+  border: 1px solid #ccd3df;
+  background: #fff;
+  border-radius: 8px;
+  padding: 7px 11px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.chip.active { background: #1d2330; color: #fff; border-color: #1d2330; }
+.slot.free { border-color: #1a8a3e; color: #1a8a3e; }
+.slot.free:hover { background: #e3f7e9; }
+.slot.taken { background: #eceff3; color: #a0a7b4; cursor: not-allowed; text-decoration: line-through; }
+.slot.selected, .slot.selected:hover { background: #1a8a3e; color: #fff; }
+
+#booking-form { display: flex; flex-direction: column; gap: 8px; }
+
+/* Мои записи */
+.booking {
+  background: #fff;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1d2330;
+  color: #fff;
+  padding: 12px 20px;
+  border-radius: 10px;
+  z-index: 20;
+}
