@@ -36,3 +36,8 @@ python server.py
 - `static/owner.html`, `static/js/owner.js` — кабинет владельца СТО
 - `static/admin.html`, `static/js/admin.js` — админ-панель
 - `static/sw.js`, `static/manifest.json` — всё для установки как приложение
+
+## Хостинг (Railway)
+
+- Команда запуска: `gunicorn server:app --bind 0.0.0.0:$PORT --workers 1 --threads 8`
+- Переменная `DATA_DIR=/data` и постоянный диск (volume), смонтированный в `/data` — там лежат база и ключ.

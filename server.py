@@ -22,10 +22,11 @@ def load_secret_key():
     """Ключ для подписи cookie. Берётся из переменной окружения или из файла."""
     if os.environ.get("SECRET_KEY"):
         return os.environ["SECRET_KEY"]
-    if not os.path.exists("secret.key"):
-        with open("secret.key", "w") as f:
+    path = os.path.join(database.DATA_DIR, "secret.key")
+    if not os.path.exists(path):
+        with open(path, "w") as f:
             f.write(secrets.token_hex(32))
-    with open("secret.key") as f:
+    with open(path) as f:
         return f.read().strip()
 
 

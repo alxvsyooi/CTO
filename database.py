@@ -1,12 +1,16 @@
 """База данных (SQLite): создание таблиц и тестовые данные."""
 import json
+import os
 import random
 import sqlite3
 from datetime import timedelta
 
 from werkzeug.security import generate_password_hash
 
-DB_PATH = "data.db"
+# На хостинге папку задаём через DATA_DIR (там постоянный диск), локально — текущая папка
+DATA_DIR = os.environ.get("DATA_DIR", ".")
+os.makedirs(DATA_DIR, exist_ok=True)
+DB_PATH = os.path.join(DATA_DIR, "data.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
