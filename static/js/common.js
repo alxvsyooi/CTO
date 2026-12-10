@@ -68,23 +68,45 @@ function showToast(text) {
 let ME = null;
 async function initHeader(active) {
   ME = await api("/api/me").catch(() => null);
-  const links = [["index.html", "🗺️ Найти СТО", "index"]];
-  if (ME) links.push(["my.html", "📋 Мои записи", "my"]);
-  if (ME && (ME.role === "owner" || ME.role === "admin")) links.push(["owner.html", "🔧 Кабинет СТО", "owner"]);
-  if (ME && ME.role === "admin") links.push(["admin.html", "⚙️ Админ", "admin"]);
+  // [адрес, иконка, текст, ключ]
+  const links = [["index.html", "map", "Найти СТО", "index"]];
+  if (ME) links.push(["my.html", "event_note", "Мои записи", "my"]);
+  if (ME && (ME.role === "owner" || ME.role === "admin")) links.push(["owner.html", "car_repair", "Кабинет", "owner"]);
+  if (ME && ME.role === "admin") links.push(["admin.html", "admin_panel_settings", "Админ", "admin"]);
+  if (!ME) links.push(["login.html", "login", "Войти", "login"]);
 
+  // Верхняя панель (top app bar)
   const header = document.createElement("header");
-  header.className = "header";
+  header.className = "appbar";
   header.innerHTML = `
-    <a class="logo" href="index.html">🔧 АвтоСервис KZ</a>
-    <nav>
-      ${links.map(([href, text, key]) =>
-        `<a class="nav-btn ${key === active ? "active" : ""}" href="${href}">${text}</a>`).join("")}
-      ${ME
-        ? `<span class="user">${esc(ME.name)}</span><button class="nav-btn" id="logout">Выйти</button>`
-        : `<a class="nav-btn" href="login.html">Войти</a>`}
-    </nav>`;
+    <div class="appbar-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-logo">${icon("car_repair-fill")}</span>
+        <span class="brand-text">АвтоСервис KZ</span>
+      </a>
+      ${ME ? `
+        <div class="user-chip">
+          <span class="avatar">${esc(ME.name.trim()[0] || "?").toUpperCase()}</span>
+          <span class="user-name">${esc(ME.name)}</span>
+        </div>
+        <button class="icon-btn state" id="logout" title="Выйти" aria-label="Выйти">${icon("logout")}</button>` : ""}
+    </div>`;
   document.body.prepend(header);
+
+  // Навигация: на телефоне снизу, на планшете/ПК — сбоку
+  const nav = document.createElement("nav");
+  nav.className = "nav";
+  nav.innerHTML = links.map(([href, ico, text, key]) => `
+    <a class="nav-item ${key === active ? "active" : ""}" href="${href}">
+      <span class="indicator state">${icon(ico, "off")}${icon(ICONS[ico + "-fill"] ? ico + "-fill" : ico, "on")}</span>
+      <span class="label">${text}</span>
+    </a>`).join("");
+  header.after(nav);
+
+  // Тень у верхней панели при прокрутке, как в Material
+  const onScroll = () => header.classList.toggle("scrolled", window.scrollY > 4);
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
 
   const out = document.getElementById("logout");
   if (out) out.addEventListener("click", async () => {
@@ -93,6 +115,12 @@ async function initHeader(active) {
   });
   return ME;
 }
+
+// Заменяет <span data-icon="имя"> в разметке страницы на иконку
+function fillIcons(root = document) {
+  root.querySelectorAll("[data-icon]").forEach(el => (el.outerHTML = icon(el.dataset.icon)));
+}
+document.addEventListener("DOMContentLoaded", () => fillIcons());
 
 // Отправляет на страницу входа и потом возвращает обратно
 function goLogin() {

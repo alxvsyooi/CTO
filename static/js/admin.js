@@ -8,7 +8,7 @@ async function loadStats() {
   el("stats").innerHTML = `
     <div class="stat"><b>${s.users}</b>пользователей</div>
     <div class="stat"><b>${s.stations}</b>СТО всего</div>
-    <div class="stat"><b style="color:#c26100">${s.pending}</b>ждут проверки</div>
+    <div class="stat accent"><b>${s.pending}</b>ждут проверки</div>
     <div class="stat"><b>${s.bookings_today}</b>записей сегодня</div>`;
 }
 
@@ -16,21 +16,27 @@ async function loadStations() {
   const list = await api("/api/admin/stations");
   el("tab-stations").innerHTML = `
     <table>
-      <tr><th>СТО</th><th>Город, адрес</th><th>Владелец</th><th>Услуги</th><th>Статус</th><th></th></tr>
+      <thead><tr><th>СТО</th><th>Город, адрес</th><th>Владелец</th><th>Услуги</th><th>Статус</th><th></th></tr></thead><tbody>
       ${list.map(s => `
         <tr>
-          <td><b>${esc(s.name)}</b><br><span class="muted small">📞 ${esc(s.phone)} · ${hoursText(s)} · боксов: ${s.boxes}</span></td>
-          <td>${esc(s.city)}<br><span class="muted small">${esc(s.address)}</span></td>
-          <td>${orgCell(s)}${esc(s.owner_name)}<br><span class="muted small">${formatPhone(s.owner_phone)}</span></td>
-          <td class="small">${s.services.map(x => esc(x.name)).join(", ")}</td>
-          <td>${s.approved
+          <td data-label="СТО"><b>${esc(s.name)}</b><br><span class="muted small">📞 ${esc(s.phone)} · ${hoursText(s)} · боксов: ${s.boxes}</span></td>
+          <td data-label="Адрес">${esc(s.city)}<br><span class="muted small">${esc(s.address)}</span></td>
+          <td data-label="Владелец">${orgCell(s)}${esc(s.owner_name)}<br><span class="muted small">${formatPhone(s.owner_phone)}</span></td>
+          <td data-label="Услуги" class="small">${s.services.map(x => esc(x.name)).join(", ")}</td>
+          <td data-label="Статус" style="white-space:nowrap">${s.approved
             ? '<span class="pill confirmed">Опубликовано</span>'
             : '<span class="pill new">На проверке</span>'}</td>
           <td>${s.approved
-            ? `<button class="btn small secondary" onclick="approve(${s.id}, false)">Скрыть</button>`
+            ? `<button class="btn small outlined" onclick="approve(${s.id}, false)">Скрыть</button>`
             : `<button class="btn small green" onclick="approve(${s.id}, true)">Одобрить</button>`}</td>
         </tr>`).join("")}
-    </table>`;
+    </tbody></table>`;
+  wrapCells(el("tab-stations"));
+}
+
+// Содержимое ячейки — в один блок, чтобы на телефоне подпись и значение стояли ровно в 2 колонки
+function wrapCells(root) {
+  root.querySelectorAll("td").forEach(td => (td.innerHTML = `<div>${td.innerHTML}</div>`));
 }
 
 // Данные ИП/ТОО (БИН/ИИН админ проверяет вручную перед одобрением СТО)
@@ -38,7 +44,7 @@ function orgCell(x) {
   if (!x.bin) return "";
   const label = x.org_type === "ИП" ? "ИИН" : "БИН";
   return `<b>${esc(x.org_name)}</b><br>
-    <span class="small">${esc(x.org_type)} · ${label}: ${esc(x.bin)}</span><br>`;
+    <span class="small">${esc(x.org_type)} · ${label}: <span class="nowrap">${esc(x.bin)}</span></span><br>`;
 }
 
 async function approve(id, approved) {
@@ -51,21 +57,22 @@ async function loadUsers() {
   const list = await api("/api/admin/users");
   el("tab-users").innerHTML = `
     <table>
-      <tr><th>Имя</th><th>Телефон</th><th>ИП/ТОО</th><th>Регистрация</th><th>Роль</th></tr>
+      <thead><tr><th>Имя</th><th>Телефон</th><th>ИП/ТОО</th><th>Регистрация</th><th>Роль</th></tr></thead><tbody>
       ${list.map(u => `
         <tr>
-          <td>${esc(u.name)}</td>
-          <td>${formatPhone(u.phone)}</td>
-          <td class="small">${orgCell(u) || '<span class="muted">—</span>'}</td>
-          <td class="small">${esc(u.created_at.slice(0, 10))}</td>
-          <td>
+          <td data-label="Имя"><b>${esc(u.name)}</b></td>
+          <td data-label="Телефон">${formatPhone(u.phone)}</td>
+          <td data-label="ИП/ТОО" class="small">${orgCell(u) || '<span class="muted">—</span>'}</td>
+          <td data-label="Регистрация" class="small">${esc(u.created_at.slice(0, 10))}</td>
+          <td data-label="Роль">
             <select onchange="setRole(${u.id}, this.value)" ${u.id === ME.id ? "disabled" : ""} style="width:auto">
               ${Object.entries(ROLE_NAMES).map(([k, v]) =>
                 `<option value="${k}" ${k === u.role ? "selected" : ""}>${v}</option>`).join("")}
             </select>
           </td>
         </tr>`).join("")}
-    </table>`;
+    </tbody></table>`;
+  wrapCells(el("tab-users"));
 }
 
 async function setRole(id, role) {

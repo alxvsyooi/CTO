@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Мои записи — АвтоСервис KZ</title>
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#1d2330">
@@ -10,30 +10,36 @@
 </head>
 <body>
   <main>
-    <h1>Мои записи</h1>
+    <div class="page-head"><h1>Мои записи</h1></div>
     <div id="list"></div>
   </main>
 
+  <script src="/js/icons.js"></script>
   <script src="/js/common.js"></script>
   <script>
     async function load() {
       const list = await api("/api/bookings/my");
       const box = document.getElementById("list");
       if (!list.length) {
-        box.innerHTML = '<p class="muted">У вас пока нет записей. <a href="index.html">Найти СТО</a></p>';
+        box.innerHTML = '<div class="empty muted"><p>У вас пока нет записей</p><a class="btn" href="index.html" style="margin-top:16px">Найти СТО</a></div>';
         return;
       }
       box.innerHTML = list.map(b => `
         <div class="item">
-          <div>
-            <strong>${esc(b.station_name)}</strong> — ${esc(b.service)}<br>
-            <span class="muted">${formatDate(b.date)} в ${pad(b.hour)}:00 · ${esc(b.city)}, ${esc(b.address)} · 📞 ${esc(b.station_phone)}</span><br>
-            <span class="muted small">🚗 ${esc(b.car)}${b.note ? " · " + esc(b.note) : ""}</span>
+          <div class="item-main">
+            <span class="item-icon">${icon("calendar_month")}</span>
+            <div class="item-info">
+              <span class="item-title">${formatDate(b.date)}, ${pad(b.hour)}:00 · ${esc(b.station_name)}</span>
+              <span class="small">${esc(b.service)}</span>
+              <span class="meta-line">${icon("location_on")}<span class="break">${esc(b.city)}, ${esc(b.address)}</span></span>
+              <span class="meta-line">${icon("call")}<a href="tel:${esc(b.station_phone.replace(/\s/g, ""))}">${esc(b.station_phone)}</a></span>
+              <span class="meta-line">${icon("directions_car")}<span class="break">${esc(b.car)}${b.note ? " · " + esc(b.note) : ""}</span></span>
+            </div>
           </div>
-          <div class="row" style="flex:0 0 auto;align-items:center">
+          <div class="item-actions">
             <span class="pill ${b.status}">${STATUS_NAMES[b.status]}</span>
             ${["new", "confirmed"].includes(b.status)
-              ? `<button class="btn small secondary" onclick="cancel(${b.id})">Отменить</button>` : ""}
+              ? `<button class="btn small danger" onclick="cancel(${b.id})">Отменить</button>` : ""}
           </div>
         </div>`).join("");
     }

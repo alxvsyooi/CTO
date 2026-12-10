@@ -4,6 +4,11 @@ let STATIONS = [];
 let NOW = null; // текущие дата и час по Казахстану (от сервера)
 const markers = {}; // id СТО → маркер на карте
 
+// Иконки в статичной разметке
+document.getElementById("search-ico").setAttribute("d", ICONS.search);
+document.querySelector("label.chip .chk").outerHTML = icon("check");
+document.getElementById("modal-close").innerHTML = icon("close");
+
 // ----- Карта -----
 const map = L.map("map").setView([48.0, 67.5], 5);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -12,7 +17,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 }).addTo(map);
 map.setMaxBounds([[38, 44], [58, 90]]);
 
-const COLORS = { free: "#1a8a3e", busy: "#c0392b", closed: "#8a919e" };
+const COLORS = { free: "#1f6c34", busy: "#ba1a1a", closed: "#85746a" };
 function markerIcon(code) {
   return L.divIcon({
     className: "",
@@ -65,10 +70,13 @@ function render() {
   list.forEach(s => {
     const m = L.marker([s.lat, s.lng], { icon: markerIcon(s.status.code) }).addTo(map);
     m.bindPopup(`
-      <b>${esc(s.name)}</b><br>${esc(s.city)}, ${esc(s.address)}<br>
-      <span class="status ${s.status.code}" style="display:inline-block;margin:6px 0">${esc(s.status.text)}</span><br>
-      <button class="btn small" onclick="openBooking(${s.id})">Записаться</button>
-      <button class="btn small secondary" onclick="showCard(${s.id})">Подробнее</button>`);
+      <div class="popup-title">${esc(s.name)}</div>
+      <div class="muted" style="margin-bottom:8px">${esc(s.city)}, ${esc(s.address)}</div>
+      <span class="status ${s.status.code}">${esc(s.status.text)}</span>
+      <div class="popup-actions">
+        <button class="btn small secondary" onclick="showCard(${s.id})">Подробнее</button>
+        <button class="btn small" onclick="openBooking(${s.id})">Записаться</button>
+      </div>`);
     markers[s.id] = m;
   });
 
@@ -80,19 +88,28 @@ function render() {
   // Карточки
   const box = el("stations");
   if (!list.length) {
-    box.innerHTML = '<p class="muted">Ничего не найдено</p>';
+    box.innerHTML = '<p class="muted empty">Ничего не найдено. Попробуйте изменить фильтры.</p>';
     return;
   }
   box.innerHTML = list.map(s => `
     <div class="card" id="card-${s.id}">
-      <h3>${esc(s.name)}</h3>
-      <p class="muted">📍 ${esc(s.city)}, ${esc(s.address)}</p>
-      <p class="muted">🕒 ${hoursText(s)} · 📞 ${esc(s.phone)}</p>
+      <div class="card-head">
+        <span class="avatar-lg">${icon("car_repair")}</span>
+        <div>
+          <h3>${esc(s.name)}</h3>
+          <div class="muted small">${esc(s.city)}</div>
+        </div>
+      </div>
       <span class="status ${s.status.code}">${esc(s.status.text)}</span>
+      <div class="meta">
+        <div class="meta-line">${icon("location_on")}<span>${esc(s.address)}</span></div>
+        <div class="meta-line">${icon("schedule")}<span>${hoursText(s)}</span></div>
+        <div class="meta-line">${icon("call")}<a href="tel:${esc(s.phone.replace(/\s/g, ""))}">${esc(s.phone)}</a></div>
+      </div>
       <div class="tags">${s.services.map(x =>
-        `<span class="tag">${esc(x.name)} — от ${formatPrice(x.price)}</span>`).join("")}</div>
-      <div class="row">
-        <button class="btn secondary" onclick="showOnMap(${s.id})">На карте</button>
+        `<span class="tag">${esc(x.name)}<b>от ${formatPrice(x.price)}</b></span>`).join("")}</div>
+      <div class="card-actions">
+        <button class="btn outlined" onclick="showOnMap(${s.id})">${icon("map")}На карте</button>
         <button class="btn" onclick="openBooking(${s.id})">Записаться</button>
       </div>
     </div>`).join("");
@@ -120,7 +137,7 @@ function openBooking(id) {
   const s = STATIONS.find(x => x.id === id);
   current = { station: s, date: NOW.date, hour: null };
   el("m-name").textContent = s.name;
-  el("m-address").textContent = "📍 " + s.city + ", " + s.address + " · 🕒 " + hoursText(s) + " · 📞 " + s.phone;
+  el("m-address").textContent = s.city + ", " + s.address + " · " + hoursText(s) + " · " + s.phone;
   el("m-desc").textContent = s.description || "";
   el("m-error").textContent = "";
 
@@ -157,7 +174,7 @@ async function renderSlots() {
   box.innerHTML = '<span class="muted small">Загрузка...</span>';
   const data = await api(`/api/stations/${current.station.id}/slots?date=${current.date}`);
   if (!data.slots.some(s => s.free)) {
-    box.innerHTML = '<span class="muted small">На этот день свободного времени нет</span>';
+    box.innerHTML = '<span class="hint">На этот день свободного времени нет — выберите другую дату</span>';
     return;
   }
   box.innerHTML = "";

@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Кабинет СТО — АвтоСервис KZ</title>
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#1d2330">
@@ -10,25 +10,25 @@
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
-  <main>
-    <div class="filters">
-      <h1 style="margin:0;flex:1">Кабинет СТО</h1>
-      <select id="station-select" style="flex:0 1 260px"></select>
-      <button class="btn secondary" id="add-station">+ Добавить СТО</button>
+  <main style="padding-bottom:104px">
+    <div class="page-head">
+      <h1>Кабинет СТО</h1>
+      <select id="station-select" aria-label="Выбор СТО" style="flex:1 1 220px;width:auto;max-width:360px"></select>
     </div>
 
     <div id="pending" class="banner" hidden>
-      ⏳ СТО на проверке у администратора. Клиенты увидят его после одобрения.
+      <span data-icon="hourglass_empty"></span>
+      <span>СТО на проверке у администратора. Клиенты увидят его после одобрения.</span>
     </div>
 
     <div class="tabs" id="tabs">
-      <button class="active" data-tab="schedule">📅 Расписание и записи</button>
-      <button data-tab="settings">⚙️ Данные СТО</button>
+      <button class="active" data-tab="schedule"><span data-icon="calendar_month"></span>Расписание</button>
+      <button data-tab="settings"><span data-icon="storefront"></span>Данные СТО</button>
     </div>
 
     <!-- Расписание -->
     <section id="tab-schedule" class="panel">
-      <div id="dates" class="chips" style="margin-bottom:12px"></div>
+      <div id="dates" class="chips scroll" style="margin-bottom:16px"></div>
       <div id="schedule"></div>
     </section>
 
@@ -64,14 +64,17 @@
         </div>
         <label>Услуги и цены (₸)</label>
         <div id="services" class="form"></div>
-        <button type="button" class="btn secondary" id="add-service">+ Добавить услугу</button>
+        <div><button type="button" class="btn outlined" id="add-service"><span data-icon="add"></span>Добавить услугу</button></div>
         <p class="error" id="form-error"></p>
         <button class="btn" id="save-btn">Сохранить</button>
       </form>
     </section>
   </main>
 
+  <button class="btn fab" id="add-station" aria-label="Добавить СТО"><span data-icon="add"></span><span class="fab-label">Добавить СТО</span></button>
+
   <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/js/icons.js"></script>
   <script src="/js/common.js"></script>
   <script src="/js/owner.js"></script>
 </body>

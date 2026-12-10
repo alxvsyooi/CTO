@@ -83,7 +83,7 @@ async function loadSchedule() {
   const rows = data.hours.map(h => {
     const list = data.bookings.filter(b => b.hour === h);
     const active = list.filter(b => b.status === "new" || b.status === "confirmed").length;
-    const color = active >= data.boxes ? "#c0392b" : active ? "#c26100" : "#1a8a3e";
+    const color = active >= data.boxes ? "var(--md-error)" : active ? "var(--md-primary)" : "var(--md-success)";
     return `
       <div class="hour-row">
         <div class="time">${pad(h)}:00</div>
@@ -91,7 +91,7 @@ async function loadSchedule() {
         <div class="list">
           ${list.map(bookingLine).join("")}
           ${active < data.boxes
-            ? `<div><button class="btn small secondary" onclick="walkIn(${h})">+ Занять бокс</button></div>` : ""}
+            ? `<div><button class="btn small text" onclick="walkIn(${h})">${icon("add")}Занять бокс</button></div>` : ""}
         </div>
       </div>`;
   });
@@ -101,18 +101,18 @@ async function loadSchedule() {
 function bookingLine(b) {
   const who = b.user_id
     ? `${esc(b.client_name)} · <a href="tel:+${esc(b.client_phone)}">${formatPhone(b.client_phone)}</a>`
-    : `<i>Без записи</i>`;
+    : `<span class="muted">без записи</span>`;
   const actions = [];
   if (b.status === "new") actions.push(`<button class="btn small green" onclick="setStatus(${b.id},'confirmed')">Подтвердить</button>`);
   if (b.status === "new" || b.status === "confirmed") {
-    actions.push(`<button class="btn small" onclick="setStatus(${b.id},'done')">Выполнено</button>`);
-    actions.push(`<button class="btn small secondary" onclick="setStatus(${b.id},'cancelled')">Отменить</button>`);
+    actions.push(`<button class="btn small secondary" onclick="setStatus(${b.id},'done')">Выполнено</button>`);
+    actions.push(`<button class="btn small danger" onclick="setStatus(${b.id},'cancelled')">Отменить</button>`);
   }
   return `
     <div class="booking-line">
       <div class="who">
         <b>${esc(b.service)}</b> — ${who}<br>
-        <span class="muted small">${b.car ? "🚗 " + esc(b.car) : ""} ${b.note ? "· " + esc(b.note) : ""}</span>
+        <span class="muted small">${[b.car, b.note].filter(Boolean).map(esc).join(" · ")}</span>
       </div>
       <span class="pill ${b.status}">${STATUS_NAMES[b.status]}</span>
       ${actions.join("")}
@@ -172,7 +172,7 @@ function addServiceRow(svc = { name: "", price: "" }) {
   row.innerHTML = `
     <input placeholder="Название услуги" value="${esc(svc.name)}">
     <input placeholder="Цена от, ₸" type="number" min="0" value="${esc(svc.price)}">
-    <button type="button" class="btn small secondary" title="Удалить">✕</button>`;
+    <button type="button" class="icon-btn state" title="Удалить" aria-label="Удалить">${icon("close")}</button>`;
   row.querySelector("button").onclick = () => row.remove();
   el("services").appendChild(row);
 }

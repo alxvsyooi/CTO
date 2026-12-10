@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Вход — АвтоСервис KZ</title>
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#1d2330">
@@ -21,7 +21,7 @@
         <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
         <input name="password" type="password" placeholder="Пароль" required>
         <p class="error" id="login-error"></p>
-        <button class="btn">Войти</button>
+        <button class="btn block">Войти</button>
       </form>
 
       <form id="register-form" class="form" hidden>
@@ -29,15 +29,15 @@
         <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
         <input name="password" type="password" placeholder="Пароль (от 6 символов)" required minlength="6">
         <p class="error" id="register-error"></p>
-        <button class="btn">Зарегистрироваться</button>
+        <button class="btn block">Зарегистрироваться</button>
       </form>
 
       <!-- Для владельцев СТО: только ИП или ТОО, чтобы отсеять фейковые сервисы -->
       <form id="org-form" class="form" hidden>
-        <p class="muted small">Для владельцев СТО. Данные организации проверяет администратор перед публикацией сервиса.</p>
-        <div class="row">
-          <label class="checkbox"><input type="radio" name="org_type" value="ТОО" checked> ТОО</label>
-          <label class="checkbox"><input type="radio" name="org_type" value="ИП"> ИП</label>
+        <p class="hint">Регистрация для владельцев СТО. Данные организации проверяет администратор перед публикацией сервиса.</p>
+        <div class="row" style="gap:24px">
+          <label class="checkbox" style="flex:0 0 auto"><input type="radio" name="org_type" value="ТОО" checked> ТОО</label>
+          <label class="checkbox" style="flex:0 0 auto"><input type="radio" name="org_type" value="ИП"> ИП</label>
         </div>
         <input name="bin" inputmode="numeric" maxlength="12" placeholder="БИН (12 цифр)" required>
         <input name="org_name" placeholder="Название, например ТОО «Мотор-Сервис»" required>
@@ -45,14 +45,15 @@
         <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
         <input name="password" type="password" placeholder="Пароль (от 6 символов)" required minlength="6">
         <p class="error" id="org-error"></p>
-        <button class="btn">Зарегистрировать организацию</button>
+        <button class="btn block">Зарегистрировать организацию</button>
       </form>
     </div>
   </main>
 
+  <script src="/js/icons.js"></script>
   <script src="/js/common.js"></script>
   <script>
-    initHeader("");
+    initHeader("login");
 
     const next = new URLSearchParams(location.search).get("next") || "index.html";
     // Пускаем только на свои страницы, чтобы ссылкой нельзя было увести на чужой сайт
