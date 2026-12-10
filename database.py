@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'client', -- client / owner / admin
+    org_type TEXT,                       -- для владельцев СТО: ИП или ТОО
+    bin TEXT,                            -- БИН (ТОО) или ИИН (ИП), 12 цифр
+    org_name TEXT,                       -- название ИП/ТОО
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -67,23 +70,35 @@ def init_db(today):
     """Создаёт таблицы. Если база пустая — добавляет демо-данные."""
     conn = connect()
     conn.executescript(SCHEMA)
+    migrate(conn)
     if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
         seed(conn, today)
     conn.commit()
     conn.close()
 
 
-def add_user(conn, phone, name, password, role):
+def migrate(conn):
+    """Добавляет новые колонки в уже существующую базу (на сервере)."""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
+    for col in ("org_type", "bin", "org_name"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_bin ON users(bin)")
+
+
+def add_user(conn, phone, name, password, role, org_type=None, bin=None, org_name=None):
     cur = conn.execute(
-        "INSERT INTO users (phone, name, password_hash, role) VALUES (?, ?, ?, ?)",
-        (phone, name, generate_password_hash(password), role),
+        """INSERT INTO users (phone, name, password_hash, role, org_type, bin, org_name)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (phone, name, generate_password_hash(password), role, org_type, bin, org_name),
     )
     return cur.lastrowid
 
 
 def seed(conn, today):
     add_user(conn, "77000000000", "Администратор", "admin123", "admin")
-    owner = add_user(conn, "77010000001", "Владелец (демо)", "owner123", "owner")
+    owner = add_user(conn, "77010000001", "Владелец (демо)", "owner123", "owner",
+                     "ТОО", "150540001233", "ТОО «Демо Авто»")
     add_user(conn, "77020000002", "Клиент (демо)", "client123", "client")
 
     S = lambda *pairs: json.dumps([{"name": n, "price": p} for n, p in pairs], ensure_ascii=False)

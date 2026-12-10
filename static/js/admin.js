@@ -21,7 +21,7 @@ async function loadStations() {
         <tr>
           <td><b>${esc(s.name)}</b><br><span class="muted small">📞 ${esc(s.phone)} · ${hoursText(s)} · боксов: ${s.boxes}</span></td>
           <td>${esc(s.city)}<br><span class="muted small">${esc(s.address)}</span></td>
-          <td>${esc(s.owner_name)}<br><span class="muted small">${formatPhone(s.owner_phone)}</span></td>
+          <td>${orgCell(s)}${esc(s.owner_name)}<br><span class="muted small">${formatPhone(s.owner_phone)}</span></td>
           <td class="small">${s.services.map(x => esc(x.name)).join(", ")}</td>
           <td>${s.approved
             ? '<span class="pill confirmed">Опубликовано</span>'
@@ -31,6 +31,14 @@ async function loadStations() {
             : `<button class="btn small green" onclick="approve(${s.id}, true)">Одобрить</button>`}</td>
         </tr>`).join("")}
     </table>`;
+}
+
+// Данные ИП/ТОО (БИН/ИИН админ проверяет вручную перед одобрением СТО)
+function orgCell(x) {
+  if (!x.bin) return "";
+  const label = x.org_type === "ИП" ? "ИИН" : "БИН";
+  return `<b>${esc(x.org_name)}</b><br>
+    <span class="small">${esc(x.org_type)} · ${label}: ${esc(x.bin)}</span><br>`;
 }
 
 async function approve(id, approved) {
@@ -43,11 +51,12 @@ async function loadUsers() {
   const list = await api("/api/admin/users");
   el("tab-users").innerHTML = `
     <table>
-      <tr><th>Имя</th><th>Телефон</th><th>Регистрация</th><th>Роль</th></tr>
+      <tr><th>Имя</th><th>Телефон</th><th>ИП/ТОО</th><th>Регистрация</th><th>Роль</th></tr>
       ${list.map(u => `
         <tr>
           <td>${esc(u.name)}</td>
           <td>${formatPhone(u.phone)}</td>
+          <td class="small">${orgCell(u) || '<span class="muted">—</span>'}</td>
           <td class="small">${esc(u.created_at.slice(0, 10))}</td>
           <td>
             <select onchange="setRole(${u.id}, this.value)" ${u.id === ME.id ? "disabled" : ""} style="width:auto">

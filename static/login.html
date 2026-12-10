@@ -14,6 +14,7 @@
       <div class="tabs">
         <button class="active" data-tab="login">Вход</button>
         <button data-tab="register">Регистрация</button>
+        <button data-tab="org">Регистрация как ИП/ТОО</button>
       </div>
 
       <form id="login-form" class="form">
@@ -27,9 +28,24 @@
         <input name="name" placeholder="Ваше имя" required>
         <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
         <input name="password" type="password" placeholder="Пароль (от 6 символов)" required minlength="6">
-        <label class="checkbox"><input type="checkbox" name="is_owner"> Я владелец СТО (хочу добавить свой сервис)</label>
         <p class="error" id="register-error"></p>
         <button class="btn">Зарегистрироваться</button>
+      </form>
+
+      <!-- Для владельцев СТО: только ИП или ТОО, чтобы отсеять фейковые сервисы -->
+      <form id="org-form" class="form" hidden>
+        <p class="muted small">Для владельцев СТО. Данные организации проверяет администратор перед публикацией сервиса.</p>
+        <div class="row">
+          <label class="checkbox"><input type="radio" name="org_type" value="ТОО" checked> ТОО</label>
+          <label class="checkbox"><input type="radio" name="org_type" value="ИП"> ИП</label>
+        </div>
+        <input name="bin" inputmode="numeric" maxlength="12" placeholder="БИН (12 цифр)" required>
+        <input name="org_name" placeholder="Название, например ТОО «Мотор-Сервис»" required>
+        <input name="name" placeholder="Имя контактного лица" required>
+        <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
+        <input name="password" type="password" placeholder="Пароль (от 6 символов)" required minlength="6">
+        <p class="error" id="org-error"></p>
+        <button class="btn">Зарегистрировать организацию</button>
       </form>
     </div>
   </main>
@@ -50,6 +66,7 @@
         document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b === btn));
         document.getElementById("login-form").hidden = btn.dataset.tab !== "login";
         document.getElementById("register-form").hidden = btn.dataset.tab !== "register";
+        document.getElementById("org-form").hidden = btn.dataset.tab !== "org";
       };
     });
 
@@ -68,10 +85,31 @@
       const f = e.target;
       try {
         goNext(await api("/api/register", "POST", {
-          name: f.name.value, phone: f.phone.value, password: f.password.value, is_owner: f.is_owner.checked
+          name: f.name.value, phone: f.phone.value, password: f.password.value
         }));
       } catch (err) {
         document.getElementById("register-error").textContent = err.message;
+      }
+    };
+
+    const orgForm = document.getElementById("org-form");
+    // Подсказка меняется: у ТОО — БИН, у ИП — ИИН
+    orgForm.querySelectorAll("[name=org_type]").forEach(r => r.onchange = () => {
+      const isIP = orgForm.org_type.value === "ИП";
+      orgForm.bin.placeholder = isIP ? "ИИН (12 цифр)" : "БИН (12 цифр)";
+      orgForm.org_name.placeholder = isIP ? "Название, например ИП Иванов" : "Название, например ТОО «Мотор-Сервис»";
+    });
+    orgForm.onsubmit = async e => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        await api("/api/register", "POST", {
+          name: f.name.value, phone: f.phone.value, password: f.password.value,
+          org: { type: f.org_type.value, bin: f.bin.value, name: f.org_name.value }
+        });
+        location.href = "owner.html";
+      } catch (err) {
+        document.getElementById("org-error").textContent = err.message;
       }
     };
   </script>

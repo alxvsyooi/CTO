@@ -145,13 +145,26 @@ def valid_date(text):
 
 # ---------- Вход и регистрация ----------
 
+def valid_bin(code):
+    """Проверка БИН/ИИН Казахстана: 12 цифр и правильная контрольная (последняя) цифра."""
+    if not re.fullmatch(r"\d{12}", code):
+        return False
+    d = [int(c) for c in code]
+    s = sum(d[i] * (i + 1) for i in range(11)) % 11
+    if s == 10:
+        s = sum(d[i] * w for i, w in enumerate([3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2])) % 11
+        if s == 10:
+            return False
+    return s == d[11]
+
+
 @app.post("/api/register")
 def register():
     data = request.get_json(force=True)
     phone = normalize_phone(data.get("phone"))
     name = (data.get("name") or "").strip()
     password = data.get("password") or ""
-    role = "owner" if data.get("is_owner") else "client"
+    org = data.get("org")  # есть только при регистрации ИП/ТОО
     if not phone:
         return error("Неверный номер телефона")
     if not name:
@@ -160,7 +173,24 @@ def register():
         return error("Пароль должен быть не короче 6 символов")
     if db().execute("SELECT 1 FROM users WHERE phone = ?", (phone,)).fetchone():
         return error("Этот номер уже зарегистрирован")
-    uid = database.add_user(db(), phone, name, password, role)
+
+    if org:
+        org_type = org.get("type")
+        bin_code = re.sub(r"\D", "", org.get("bin") or "")
+        org_name = (org.get("name") or "").strip()
+        if org_type not in ("ИП", "ТОО"):
+            return error("Выберите форму: ИП или ТОО")
+        if not valid_bin(bin_code):
+            return error("Неверный " + ("ИИН" if org_type == "ИП" else "БИН") + ": проверьте 12 цифр")
+        if org_type == "ТОО" and bin_code[4] not in "456":
+            return error("Это не БИН юридического лица. Для ИП выберите «ИП» и укажите ИИН")
+        if not org_name:
+            return error("Укажите название " + org_type)
+        if db().execute("SELECT 1 FROM users WHERE bin = ?", (bin_code,)).fetchone():
+            return error("Организация с таким БИН/ИИН уже зарегистрирована")
+        uid = database.add_user(db(), phone, name, password, "owner", org_type, bin_code, org_name)
+    else:
+        uid = database.add_user(db(), phone, name, password, "client")
     db().commit()
     session.permanent = True
     session["user_id"] = uid
@@ -432,13 +462,15 @@ def admin_stats():
 @login_required("admin")
 def admin_stations():
     rows = db().execute(
-        """SELECT s.*, u.name AS owner_name, u.phone AS owner_phone
+        """SELECT s.*, u.name AS owner_name, u.phone AS owner_phone,
+                  u.org_type, u.bin, u.org_name
            FROM stations s JOIN users u ON u.id = s.owner_id ORDER BY s.approved, s.id DESC"""
     ).fetchall()
     result = []
     for r in rows:
         item = station_json(r, with_status=False)
-        item["owner_name"], item["owner_phone"] = r["owner_name"], r["owner_phone"]
+        for k in ("owner_name", "owner_phone", "org_type", "bin", "org_name"):
+            item[k] = r[k]
         result.append(item)
     return jsonify(result)
 
@@ -455,7 +487,7 @@ def admin_approve(sid):
 @app.get("/api/admin/users")
 @login_required("admin")
 def admin_users():
-    rows = db().execute("SELECT id, phone, name, role, created_at FROM users ORDER BY id DESC").fetchall()
+    rows = db().execute("SELECT id, phone, name, role, org_type, bin, org_name, created_at FROM users ORDER BY id DESC").fetchall()
     return jsonify([dict(r) for r in rows])
 
 
