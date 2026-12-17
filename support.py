@@ -83,8 +83,14 @@ def from_user(msg):
         if copy:
             remember(admin, copy["message_id"], chat_id)
     db().commit()
-    call("sendMessage", chat_id=chat_id, text="✅ Сообщение отправлено в поддержку. Ответим здесь, обычно в течение часа."
-         if delivered else "Не удалось доставить сообщение. Попробуйте позже.")
+    if not delivered:
+        return call("sendMessage", chat_id=chat_id, text="Не удалось доставить сообщение. Попробуйте позже.")
+    # Подтверждение «отправлено» — не чаще раза в сутки, чтобы не отвечать на каждое сообщение
+    key = f"supack:{chat_id}"
+    if not S.limited(key, 1, 24 * 3600):
+        S.hit(key, 24 * 3600)
+        call("sendMessage", chat_id=chat_id, text="✅ Сообщение отправлено в поддержку. Ответим здесь, обычно в течение часа. "
+                                                  "Можете дописать подробности — всё дойдёт.")
 
 
 def from_admin(msg):
