@@ -125,7 +125,8 @@ def migrate(conn):
     cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
     for col, typ in (("org_type", "TEXT"), ("bin", "TEXT"), ("org_name", "TEXT"),
                      ("tg_id", "INTEGER"), ("tg_username", "TEXT"),
-                     ("bot_mode", "TEXT"), ("city", "TEXT")):  # city — город из профиля  # bot_mode: client / owner — какое меню показывать в боте
+                     ("bot_mode", "TEXT"), ("city", "TEXT"),
+                     ("org_check", "TEXT")):  # org_check — результат проверки по госреестру (JSON)  # city — город из профиля  # bot_mode: client / owner — какое меню показывать в боте
         if col not in cols:
             conn.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_bin ON users(bin)")

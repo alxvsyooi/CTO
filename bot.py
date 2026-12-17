@@ -10,6 +10,7 @@ import json
 import re
 from datetime import date, timedelta
 
+import registry
 import telegram as tg
 
 S = None  # модуль server, задаётся в server.py
@@ -277,6 +278,14 @@ def on_message(msg):
     if cmd == "/role":
         clear_state(user["tg_id"])
         return ask_role(chat_id) if user["role"] == "admin" else role_locked(chat_id)
+    if cmd == "/checkbin":
+        if user["role"] != "admin":
+            return send(chat_id, "Команда только для администраторов.")
+        code = re.sub(r"\D", "", text[9:])
+        if len(code) != 12:
+            return send(chat_id, "Использование: <code>/checkbin 123456789012</code>")
+        send(chat_id, "🔎 Проверяю…")
+        return send(chat_id, esc(registry.lookup(code)["text"]))
     if cmd == "/resetrole":
         return admin_reset_role(chat_id, user, text.split()[1:])
     if cmd == "/cancel" or text.lower() in ("отмена", "✖ отмена"):
@@ -503,7 +512,7 @@ def profile(chat_id, user, mid=None):
                [btn("📱 Телефон", "pf:phone")]]
     if user["role"] == "admin":  # переключаться между меню может только администратор
         buttons.append([btn("👤 Меню клиента", "role:client") if owner_mode else btn("🔧 Меню владельца", "role:owner")])
-        lines.append("\n<i>Сбросить роль пользователю: /resetrole телефон или Telegram ID</i>")
+        lines.append("\n<i>Админ: /resetrole телефон или ID — сбросить роль, /checkbin БИН — проверить по реестру</i>")
     else:
         lines.append("<i>Сменить роль — через поддержку (/support).</i>")
     (edit(chat_id, mid, "\n".join(lines), buttons) if mid else send(chat_id, "\n".join(lines), buttons))
@@ -582,10 +591,21 @@ def reg_bin(chat_id, user, data, text):
         return send(chat_id, f"❗ Неверный {word}: нужно 12 цифр с правильной контрольной цифрой. Попробуйте ещё раз.",
                     CANCEL)
     if data["type"] == "ТОО" and code[4] not in "456":
-        return send(chat_id, "❗ Это не БИН юридического лица. Если вы ИП — откройте 👤 Профиль и зарегистрируйтесь заново как ИП.", CANCEL)
+        return send(chat_id, "❗ Это не БИН юридического лица. Если вы ИП — нажмите /cancel, затем /start и выберите «ИП».", CANCEL)
     if db().execute("SELECT 1 FROM users WHERE bin = ?", (code,)).fetchone():
         return send(chat_id, f"❗ Организация с таким {word} уже зарегистрирована.", CANCEL)
     data["bin"] = code
+    send(chat_id, "🔎 Проверяю в госреестре…")
+    check = registry.lookup(code)
+    data["check"] = check
+    if check["status"] in ("ok", "other") and check.get("name"):
+        # Название берём из реестра — так меньше ошибок и подделок
+        data["name"] = check["name"][:120]
+        send(chat_id, f"Нашёл в госреестре: <b>{esc(check['name'])}</b>")
+        if S.real_phone(user["phone"]):
+            return reg_finish(chat_id, user, data)
+        set_state(user["tg_id"], "reg_phone", data)
+        return ask_phone(chat_id, "<b>Шаг 4 из 4.</b> Номер телефона для связи. Нажмите кнопку ниже или напишите номер.")
     set_state(user["tg_id"], "reg_name", data)
     example = "ИП Иванов" if data["type"] == "ИП" else "ТОО «Мотор-Сервис»"
     send(chat_id, f"<b>Шаг 3 из 4.</b> Название организации, например: {example}", CANCEL)
@@ -619,7 +639,7 @@ def reg_finish(chat_id, user, data):
         return send(chat_id, "❗ " + err + "\nНачните заново: 👤 Профиль")
     db().execute("UPDATE users SET role = CASE WHEN role = 'admin' THEN 'admin' ELSE 'owner' END, "
                  "org_type = ?, bin = ?, org_name = ? WHERE id = ?", (*parsed, user["id"]))
-    db().commit()
+    S.save_org_check(user["id"], data.get("check") or registry.lookup(parsed[1]))
     S.notify_new_owner(user["id"])
     clear_state(user["tg_id"])
     set_mode(user, "owner")

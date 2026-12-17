@@ -44,7 +44,8 @@ function orgCell(x) {
   if (!x.bin) return "";
   const label = x.org_type === "ИП" ? "ИИН" : "БИН";
   return `<b>${esc(x.org_name)}</b><br>
-    <span class="small">${esc(x.org_type)} · ${label}: <span class="nowrap">${esc(x.bin)}</span></span><br>`;
+    <span class="small">${esc(x.org_type)} · ${label}: <span class="nowrap">${esc(x.bin)}</span></span><br>
+    ${x.org_check ? `<span class="small org-check">${esc(x.org_check)}</span><br>` : ""}`;
 }
 
 async function approve(id, approved) {

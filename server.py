@@ -8,6 +8,7 @@ import secrets
 import time
 from urllib.parse import urlparse
 import sys
+import threading
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 
@@ -16,6 +17,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import database
+import registry
 import telegram as tg
 
 # Казахстан с 2024 года живёт в одном поясе UTC+5
@@ -327,7 +329,7 @@ def register():
         if err:
             return error(err)
         uid = database.add_user(db(), phone, name, password, "owner", *parsed)
-        notify_new_owner(uid)
+        check_org_in_background(uid, parsed[1])
     else:
         uid = database.add_user(db(), phone, name, password, "client")
     db().commit()
@@ -367,7 +369,7 @@ def become_owner():
     db().execute("UPDATE users SET role='owner', bot_mode='owner', org_type=?, bin=?, org_name=? WHERE id=?",
                  (*parsed, g.user["id"]))
     db().commit()
-    notify_new_owner(g.user["id"])
+    check_org_in_background(g.user["id"], parsed[1])
     return jsonify({"ok": True})
 
 
@@ -849,7 +851,7 @@ def admin_stats():
 def admin_stations():
     rows = db().execute(
         """SELECT s.*, u.name AS owner_name, u.phone AS owner_phone,
-                  u.org_type, u.bin, u.org_name
+                  u.org_type, u.bin, u.org_name, u.org_check
            FROM stations s JOIN users u ON u.id = s.owner_id ORDER BY s.approved, s.id DESC"""
     ).fetchall()
     result = []
@@ -857,6 +859,7 @@ def admin_stations():
         item = station_json(r, with_status=False)
         for k in ("owner_name", "owner_phone", "org_type", "bin", "org_name"):
             item[k] = r[k]
+        item["org_check"] = check_text(r["org_check"]) if r["bin"] else None
         result.append(item)
     return jsonify(result)
 
@@ -882,9 +885,10 @@ def set_approved(sid, approved):
 @app.get("/api/admin/users")
 @login_required("admin")
 def admin_users():
-    rows = db().execute("""SELECT id, phone, name, role, org_type, bin, org_name, tg_id, tg_username, created_at
-                           FROM users ORDER BY id DESC""").fetchall()
-    return jsonify([{**dict(r), "phone": r["phone"] if real_phone(r["phone"]) else None} for r in rows])
+    rows = db().execute("""SELECT id, phone, name, role, org_type, bin, org_name, tg_id, tg_username, created_at,
+                                  org_check FROM users ORDER BY id DESC""").fetchall()
+    return jsonify([{**dict(r), "phone": r["phone"] if real_phone(r["phone"]) else None,
+                     "org_check": check_text(r["org_check"]) if r["bin"] else None} for r in rows])
 
 
 @app.post("/api/admin/users/<int:uid>/role")
@@ -1014,19 +1018,44 @@ def notify_admins(text, path="", extra=None):
 
 
 def notify_pending_station(sid):
-    st = db().execute("""SELECT s.*, u.org_type, u.org_name, u.bin FROM stations s
+    st = db().execute("""SELECT s.*, u.org_type, u.org_name, u.bin, u.org_check FROM stations s
                          JOIN users u ON u.id = s.owner_id WHERE s.id = ?""", (sid,)).fetchone()
-    org = f"\n🏢 {tg.esc(st['org_name'])} ({st['org_type']}, {st['bin']})" if st["bin"] else ""
+    org = (f"\n🏢 {tg.esc(st['org_name'])} ({st['org_type']}, {st['bin']})\n{tg.esc(check_text(st['org_check']))}"
+           if st["bin"] else "")
     notify_admins(f"🆕 <b>Новое СТО ждёт проверки</b>\n\n<b>{tg.esc(st['name'])}</b>\n"
                   f"📍 {tg.esc(st['city'])}, {tg.esc(st['address'])}\n📞 {tg.esc(st['phone'])}{org}",
                   "admin.html", [[{"text": "✅ Опубликовать", "callback_data": f"ap:{sid}:1"}]])
 
 
+def check_text(org_check):
+    try:
+        return json.loads(org_check)["text"] if org_check else "❔ Реестр не проверялся"
+    except (ValueError, KeyError, TypeError):
+        return "❔ Реестр не проверялся"
+
+
 def notify_new_owner(uid):
-    u = db().execute("SELECT org_type, org_name, bin FROM users WHERE id = ?", (uid,)).fetchone()
+    u = db().execute("SELECT org_type, org_name, bin, org_check, name, phone FROM users WHERE id = ?", (uid,)).fetchone()
     if u and u["bin"]:
-        notify_admins(f"🏢 Новая организация: <b>{tg.esc(u['org_name'])}</b> ({u['org_type']}, "
-                      f"{'ИИН' if u['org_type'] == 'ИП' else 'БИН'} {u['bin']})", "admin.html")
+        phone = f", +{u['phone']}" if real_phone(u["phone"]) else ""
+        notify_admins(f"🏢 <b>Новая организация</b>\n\n<b>{tg.esc(u['org_name'])}</b> ({u['org_type']}, "
+                      f"{'ИИН' if u['org_type'] == 'ИП' else 'БИН'} {u['bin']})\n"
+                      f"👤 {tg.esc(u['name'])}{phone}\n\n{tg.esc(check_text(u['org_check']))}", "admin.html")
+
+
+def save_org_check(uid, result):
+    db().execute("UPDATE users SET org_check = ? WHERE id = ?", (json.dumps(result, ensure_ascii=False), uid))
+    db().commit()
+
+
+def check_org_in_background(uid, bin_code):
+    """Регистрация на сайте: проверяем реестр в фоне (до ~16 секунд), потом сообщаем админам."""
+    def work():
+        result = registry.lookup(bin_code)
+        with app.app_context():
+            save_org_check(uid, result)
+            notify_new_owner(uid)
+    threading.Thread(target=work, daemon=True).start()
 
 
 # ---------- Бот: входящие сообщения (webhook) ----------
