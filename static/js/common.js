@@ -121,7 +121,8 @@ async function initHeader(active) {
   const links = [["index.html", "map", "Найти СТО", "index"]];
   if (ME) links.push(["my.html", "event_note", "Мои записи", "my"]);
   if (ME && (ME.role === "owner" || ME.role === "admin")) links.push(["owner.html", "car_repair", "Кабинет", "owner"]);
-  if (ME && ME.role === "client") links.push(["partner.html", "storefront", "Для СТО", "partner"]);
+  // «Для СТО» — только пока роль не выбрана (в боте выбирают один раз)
+  if (ME && ME.role === "client" && !ME.bot_mode) links.push(["partner.html", "storefront", "Для СТО", "partner"]);
   if (ME && ME.role === "admin") links.push(["admin.html", "admin_panel_settings", "Админ", "admin"]);
   if (!ME) links.push(["login.html", "login", "Войти", "login"]);
 

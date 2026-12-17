@@ -71,7 +71,8 @@ def from_user(msg):
         if u["org_name"]:
             line += f", {tg.esc(u['org_name'])}"
         info.append(line)
-    info.append(f"ID {f['id']} · ответьте на это сообщение реплаем")
+    info.append(f"ID <code>{f['id']}</code> · ответьте на это сообщение реплаем")
+    info.append(f"<i>Сбросить роль: /resetrole {f['id']} в основном боте</i>")
 
     delivered = False
     for admin in admins:

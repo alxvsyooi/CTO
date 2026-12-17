@@ -227,7 +227,8 @@ def real_phone(p):
 def user_json(u):
     return {"id": u["id"], "phone": u["phone"] if real_phone(u["phone"]) else None,
             "name": u["name"], "role": u["role"], "tg": bool(u["tg_id"]),
-            "tg_username": u["tg_username"], "org_name": u["org_name"], "city": u["city"]}
+            "tg_username": u["tg_username"], "org_name": u["org_name"], "city": u["city"],
+            "bot_mode": u["bot_mode"]}
 
 
 def app_url(path=""):
@@ -356,11 +357,14 @@ def parse_org(org):
 @app.post("/api/become-owner")
 @login_required("client")
 def become_owner():
-    """Клиент (например, вошедший через Telegram) регистрирует себя как ИП/ТОО."""
+    """Клиент (например, вошедший через Telegram) регистрирует себя как ИП/ТОО — если роль ещё не выбрана."""
+    if g.user["bot_mode"] == "client":
+        return error("Вы выбрали роль клиента. Чтобы стать владельцем СТО, напишите в поддержку — "
+                     "администратор сбросит выбор")
     parsed, err = parse_org(request.get_json(force=True).get("org") or {})
     if err:
         return error(err)
-    db().execute("UPDATE users SET role='owner', org_type=?, bin=?, org_name=? WHERE id=?",
+    db().execute("UPDATE users SET role='owner', bot_mode='owner', org_type=?, bin=?, org_name=? WHERE id=?",
                  (*parsed, g.user["id"]))
     db().commit()
     notify_new_owner(g.user["id"])
@@ -894,6 +898,30 @@ def admin_set_role(uid):
     db().execute("UPDATE users SET role = ? WHERE id = ?", (role, uid))
     db().commit()
     return jsonify({"ok": True})
+
+
+def reset_role(uid):
+    """Сброс выбора роли: пользователь снова увидит «Кто вы?» на /start. Возвращает (успех, текст)."""
+    u = db().execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    if not u:
+        return False, "Пользователь не найден"
+    if u["role"] == "admin":
+        return False, "Это администратор — его роль так не сбрасывается"
+    if db().execute("SELECT 1 FROM stations WHERE owner_id = ?", (uid,)).fetchone():
+        return False, f"У пользователя {u['name']} есть СТО. Сначала скройте или передайте их"
+    db().execute("UPDATE users SET role = 'client', bot_mode = NULL, org_type = NULL, bin = NULL, org_name = NULL "
+                 "WHERE id = ?", (uid,))
+    db().execute("DELETE FROM bot_state WHERE tg_id = ?", (u["tg_id"],))
+    db().commit()
+    tg.send(u["tg_id"], "🔁 Администратор сбросил вашу роль. Нажмите /start и выберите заново: клиент или владелец СТО.")
+    return True, f"Роль пользователя {u['name']} сброшена — на /start он выберет заново"
+
+
+@app.post("/api/admin/users/<int:uid>/reset-role")
+@login_required("admin")
+def admin_reset_role(uid):
+    ok, text = reset_role(uid)
+    return jsonify({"ok": True, "message": text}) if ok else error(text)
 
 
 @app.post("/api/admin/users/<int:uid>/password")

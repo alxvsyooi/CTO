@@ -183,7 +183,8 @@ def on_chat_member(m):
 
 def ask_role(chat_id, first=False):
     text = ("👋 Здравствуйте! Это <b>АвтоСервис KZ</b> — поиск СТО и онлайн-запись.\n\n" if first else "") + \
-        "Кто вы?\n\n👤 <b>Клиент</b> — ищу СТО и записываюсь\n🔧 <b>Владелец СТО</b> — принимаю клиентов (нужен ИП или ТОО)"
+        "Кто вы?\n\n👤 <b>Клиент</b> — ищу СТО и записываюсь\n🔧 <b>Владелец СТО</b> — принимаю клиентов (нужен ИП или ТОО)\n\n" \
+        "⚠️ Выбор делается один раз. Если ошиблись — напишите в поддержку, администратор поменяет."
     send(chat_id, text, [[btn("👤 Я клиент", "role:client")], [btn("🔧 Я владелец СТО", "role:owner")]])
 
 
@@ -275,7 +276,9 @@ def on_message(msg):
         return profile(chat_id, user)
     if cmd == "/role":
         clear_state(user["tg_id"])
-        return ask_role(chat_id)
+        return ask_role(chat_id) if user["role"] == "admin" else role_locked(chat_id)
+    if cmd == "/resetrole":
+        return admin_reset_role(chat_id, user, text.split()[1:])
     if cmd == "/cancel" or text.lower() in ("отмена", "✖ отмена"):
         clear_state(user["tg_id"])
         return show_menu(chat_id, user, "Действие отменено.")
@@ -443,7 +446,17 @@ def on_callback(cq):
     tg.call_async("answerCallbackQuery", callback_query_id=cq["id"], text=note or "")
 
 
+def role_locked(chat_id):
+    send(chat_id, "Роль выбирается один раз при первом запуске. Если выбрали не ту — напишите в поддержку, "
+                  "администратор сбросит выбор, и вы сможете выбрать заново.")
+    send_support(chat_id)
+
+
 def choose_role(chat_id, user, role):
+    # Выбрать роль сам можно только один раз (пока bot_mode пустой). Переключаться может только админ.
+    if user["bot_mode"] and user["role"] != "admin":
+        role_locked(chat_id)
+        return "Роль уже выбрана"
     clear_state(user["tg_id"])
     if role == "client":
         set_mode(user, "client")
@@ -486,12 +499,13 @@ def profile(chat_id, user, mid=None):
     lines += ["", f"Сейчас меню: <b>{'владельца СТО' if owner_mode else 'клиента'}</b>"]
     if S.real_phone(user["phone"]):
         lines.append("<i>Номер скрыт — нажмите на него, чтобы увидеть.</i>")
-    switch = (btn("👤 Перейти в меню клиента", "role:client") if owner_mode else
-              btn("🔧 Перейти в меню владельца", "role:owner") if is_owner(user) else
-              btn("🔧 Я владелец СТО — зарегистрироваться", "role:owner"))
     buttons = [[btn("✏️ Имя", "pf:name"), btn("🏙 Город", "pf:city")],
-               [btn("📱 Телефон", "pf:phone")],
-               [switch]]
+               [btn("📱 Телефон", "pf:phone")]]
+    if user["role"] == "admin":  # переключаться между меню может только администратор
+        buttons.append([btn("👤 Меню клиента", "role:client") if owner_mode else btn("🔧 Меню владельца", "role:owner")])
+        lines.append("\n<i>Сбросить роль пользователю: /resetrole телефон или Telegram ID</i>")
+    else:
+        lines.append("<i>Сменить роль — через поддержку (/support).</i>")
     (edit(chat_id, mid, "\n".join(lines), buttons) if mid else send(chat_id, "\n".join(lines), buttons))
 
 
@@ -530,6 +544,26 @@ def pf_phone_text(chat_id, user, data, text):
     user = reload_tg(user)
     send(chat_id, "✅ Номер сохранён.", keyboard=menu_kb(user))
     profile(chat_id, user)
+
+
+def admin_reset_role(chat_id, user, args):
+    """/resetrole 77011234567 или /resetrole 123456789 — пользователь снова выберет роль на /start."""
+    if user["role"] != "admin":
+        return send(chat_id, "Команда только для администраторов.")
+    if not args:
+        return send(chat_id, "Использование: <code>/resetrole 77011234567</code> или <code>/resetrole ID</code> "
+                             "(ID есть в обращении в поддержку).")
+    key = args[0]
+    phone = S.normalize_phone(key)
+    target = None
+    if phone:
+        target = db().execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone()
+    if not target and key.isdigit():
+        target = db().execute("SELECT id FROM users WHERE tg_id = ?", (int(key),)).fetchone()
+    if not target:
+        return send(chat_id, "Пользователь не найден.")
+    ok, text = S.reset_role(target["id"])
+    send(chat_id, ("✅ " if ok else "❗ ") + text)
 
 
 # ---------- Регистрация владельца ----------

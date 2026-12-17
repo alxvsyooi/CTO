@@ -69,6 +69,8 @@ async function loadUsers() {
               ${Object.entries(ROLE_NAMES).map(([k, v]) =>
                 `<option value="${k}" ${k === u.role ? "selected" : ""}>${v}</option>`).join("")}
             </select>
+            ${u.tg_id && u.role !== "admin" && u.id !== ME.id
+              ? `<br><button class="btn small text" onclick="resetRole(${u.id}, '${esc(u.name).replace(/'/g, "")}')">Сбросить выбор роли</button>` : ""}
           </td>
           <td data-label="Пароль">${u.id === ME.id ? "" :
             `<button class="btn small text" onclick="resetPassword(${u.id}, '${esc(u.name).replace(/'/g, "")}')">Сбросить</button>`}</td>
@@ -83,6 +85,18 @@ async function resetPassword(id, name) {
   try {
     const r = await api(`/api/admin/users/${id}/password`, "POST");
     prompt("Временный пароль — передайте его пользователю. Он сможет сменить его в «Мои записи»:", r.password);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// Пользователь ошибся с ролью в боте: сбрасываем, на /start он выберет заново
+async function resetRole(id, name) {
+  if (!confirm(`Сбросить роль пользователю ${name}? На /start в боте он выберет её заново.`)) return;
+  try {
+    const r = await api(`/api/admin/users/${id}/reset-role`, "POST");
+    showToast(r.message);
+    loadUsers();
   } catch (err) {
     showToast(err.message);
   }
