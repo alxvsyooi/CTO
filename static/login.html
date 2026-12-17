@@ -22,12 +22,27 @@
         <input name="password" type="password" placeholder="Пароль" required>
         <p class="error" id="login-error"></p>
         <button class="btn block">Войти</button>
+        <button type="button" class="btn text block" id="forgot-link">Забыли пароль?</button>
+      </form>
+
+      <!-- Восстановление пароля: код приходит в Telegram-бот -->
+      <form id="forgot-form" class="form" hidden>
+        <h2 style="margin:0">Восстановление пароля</h2>
+        <p class="hint" id="forgot-hint">Введите номер — пришлём код в наш Telegram-бот.</p>
+        <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
+        <div id="code-step" hidden class="form">
+          <input name="code" inputmode="numeric" maxlength="6" placeholder="Код из Telegram (6 цифр)" autocomplete="one-time-code">
+          <input name="password" type="password" placeholder="Новый пароль (от 8 символов, буквы и цифры)" autocomplete="new-password">
+        </div>
+        <p class="error" id="forgot-error"></p>
+        <button class="btn block" id="forgot-submit">Получить код</button>
+        <button type="button" class="btn text block" id="forgot-back">Назад ко входу</button>
       </form>
 
       <form id="register-form" class="form" hidden>
         <input name="name" placeholder="Ваше имя" required>
         <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
-        <input name="password" type="password" placeholder="Пароль (от 6 символов)" required minlength="6">
+        <input name="password" type="password" placeholder="Пароль (от 8 символов, буквы и цифры)" required minlength="8" autocomplete="new-password">
         <p class="error" id="register-error"></p>
         <button class="btn block">Зарегистрироваться</button>
       </form>
@@ -43,7 +58,7 @@
         <input name="org_name" placeholder="Название, например ТОО «Мотор-Сервис»" required>
         <input name="name" placeholder="Имя контактного лица" required>
         <input name="phone" type="tel" placeholder="Телефон, например +7 701 123 45 67" required>
-        <input name="password" type="password" placeholder="Пароль (от 6 символов)" required minlength="6">
+        <input name="password" type="password" placeholder="Пароль (от 8 символов, буквы и цифры)" required minlength="8" autocomplete="new-password">
         <p class="error" id="org-error"></p>
         <button class="btn block">Зарегистрировать организацию</button>
       </form>
@@ -84,6 +99,48 @@
         document.getElementById("org-form").hidden = btn.dataset.tab !== "org";
       };
     });
+
+    // ----- Восстановление пароля -----
+    const forgot = document.getElementById("forgot-form");
+    const showForgot = on => {
+      document.querySelector(".tabs").hidden = on;
+      document.getElementById("login-form").hidden = on;
+      forgot.hidden = !on;
+    };
+    document.getElementById("forgot-link").onclick = () => {
+      forgot.phone.value = document.getElementById("login-form").phone.value;
+      showForgot(true);
+    };
+    document.getElementById("forgot-back").onclick = () => showForgot(false);
+    let codeSent = false;
+    forgot.onsubmit = async e => {
+      e.preventDefault();
+      const err = document.getElementById("forgot-error");
+      err.textContent = "";
+      try {
+        if (!codeSent) {
+          const r = await api("/api/password/forgot", "POST", { phone: forgot.phone.value });
+          const bot = r.bot ? `<a href="https://t.me/${esc(r.bot)}" target="_blank">@${esc(r.bot)}</a>` : "наш Telegram-бот";
+          document.getElementById("forgot-hint").innerHTML =
+            `Если номер привязан к Telegram, код уже пришёл в ${bot}.<br>` +
+            `Не пришёл? Откройте ${bot}, нажмите «Поделиться номером» — код придёт сразу. ` +
+            (BOT.support ? `Нет доступа к Telegram-аккаунту — напишите в <a href="https://t.me/${esc(BOT.support)}" target="_blank">поддержку</a>.`
+                         : `Нет Telegram — обратитесь к администратору.`);
+          document.getElementById("code-step").hidden = false;
+          forgot.code.required = forgot.password.required = true;
+          document.getElementById("forgot-submit").textContent = "Сменить пароль";
+          codeSent = true;
+        } else {
+          await api("/api/password/reset", "POST", {
+            phone: forgot.phone.value, code: forgot.code.value, password: forgot.password.value
+          });
+          showToast("Пароль изменён");
+          goNext({ role: "client" });
+        }
+      } catch (ex) {
+        err.textContent = ex.message;
+      }
+    };
 
     document.getElementById("login-form").onsubmit = async e => {
       e.preventDefault();

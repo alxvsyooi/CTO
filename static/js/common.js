@@ -46,9 +46,9 @@ async function api(url, method = "GET", body = null) {
   await ensureTgLogin();
   const opts = { method, headers: {} };
   if (auth.get()) opts.headers["Authorization"] = "Bearer " + auth.get();
-  if (body) {
+  if (method !== "GET") {  // сервер принимает изменения только в формате JSON (защита от подделки запросов)
     opts.headers["Content-Type"] = "application/json";
-    opts.body = JSON.stringify(body);
+    opts.body = JSON.stringify(body || {});
   }
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => null);
@@ -112,8 +112,11 @@ function showToast(text) {
 
 // Шапка сайта. Ссылки зависят от роли пользователя.
 let ME = null;
+let BOT = {}; // {username, support} — Telegram-боты
 async function initHeader(active) {
-  ME = await api("/api/me").catch(() => null);
+  const [me, bot] = await Promise.all([api("/api/me").catch(() => null), api("/api/bot").catch(() => ({}))]);
+  ME = me;
+  BOT = bot || {};
   // [адрес, иконка, текст, ключ]
   const links = [["index.html", "map", "Найти СТО", "index"]];
   if (ME) links.push(["my.html", "event_note", "Мои записи", "my"]);
@@ -131,6 +134,8 @@ async function initHeader(active) {
         <span class="brand-logo">${icon("car_repair-fill")}</span>
         <span class="brand-text">АвтоСервис KZ</span>
       </a>
+      ${BOT.support ? `<a class="icon-btn state support-btn" href="https://t.me/${esc(BOT.support)}" target="_blank"
+          title="Поддержка" aria-label="Поддержка">${icon("support_agent")}</a>` : ""}
       ${ME ? `
         <div class="user-chip">
           <span class="avatar">${esc(ME.name.trim()[0] || "?").toUpperCase()}</span>

@@ -26,6 +26,16 @@ WEBHOOK_SECRET = hashlib.sha256(("webhook:" + TOKEN).encode()).hexdigest()
 
 BOT = {"username": None}  # заполняется при запуске (getMe)
 
+# Второй бот — поддержка (переменная SUPPORT_BOT_TOKEN). Если его нет, но есть SUPPORT_BOT_USERNAME —
+# кнопка «Поддержка» просто ведёт на указанного бота.
+SUPPORT_TOKEN = os.environ.get("SUPPORT_BOT_TOKEN", "").strip()
+SUPPORT = {"username": os.environ.get("SUPPORT_BOT_USERNAME", "").lstrip("@") or None}
+SUPPORT_SECRET = hashlib.sha256(("support:" + SUPPORT_TOKEN).encode()).hexdigest()
+
+
+def support_url():
+    return f"https://t.me/{SUPPORT['username']}" if SUPPORT["username"] else None
+
 
 def admin_ids():
     """ID в Telegram, которые сразу получают роль администратора (переменная ADMIN_TG_IDS через запятую)."""
@@ -33,11 +43,12 @@ def admin_ids():
     return {int(x) for x in raw.replace(" ", "").split(",") if x.isdigit()}
 
 
-def call(method, **params):
-    """Вызов метода Bot API. Возвращает result или None при ошибке."""
-    if not ENABLED:
+def call(method, _token=None, **params):
+    """Вызов метода Bot API. Возвращает result или None при ошибке. _token — другой бот (поддержка)."""
+    token = _token or TOKEN
+    if not token:
         return None
-    url = f"{API_BASE}/bot{TOKEN}/{method}"
+    url = f"{API_BASE}/bot{token}/{method}"
     data = json.dumps(params, ensure_ascii=False).encode()
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     try:
@@ -86,7 +97,7 @@ def app_button(text, url):
 
 # ---------- Вход из Mini App ----------
 
-def check_init_data(init_data, max_age=7 * 24 * 3600):
+def check_init_data(init_data, max_age=24 * 3600):
     """Проверяет подпись initData из Telegram.WebApp. Возвращает данные пользователя или None.
     Алгоритм из документации Telegram: HMAC-SHA256 с ключом, полученным из токена бота."""
     if not ENABLED or not init_data:
@@ -123,14 +134,18 @@ def setup(public_url):
         return
     BOT["username"] = me.get("username")
     call("setWebhook", url=public_url + "/tg/webhook", secret_token=WEBHOOK_SECRET,
-         allowed_updates=["message", "callback_query"], drop_pending_updates=False)
+         allowed_updates=["message", "callback_query", "my_chat_member"], drop_pending_updates=False)
     call("setChatMenuButton", menu_button={
         "type": "web_app", "text": "АвтоСервис", "web_app": {"url": public_url + "/"}})
     call("setMyCommands", commands=[
-        {"command": "start", "description": "Открыть АвтоСервис"},
+        {"command": "start", "description": "Главное меню"},
+        {"command": "find", "description": "Найти СТО"},
+        {"command": "fav", "description": "Избранные СТО"},
         {"command": "my", "description": "Мои записи"},
-        {"command": "phone", "description": "Указать номер телефона"},
-        {"command": "id", "description": "Мой Telegram ID"},
+        {"command": "app", "description": "Открыть приложение с картой"},
+        {"command": "role", "description": "Сменить роль: клиент / владелец"},
+        {"command": "password", "description": "Код для смены пароля на сайте"},
+        {"command": "support", "description": "Связаться с поддержкой"},
         {"command": "help", "description": "Помощь"},
     ])
     call("setMyDescription", description=(
@@ -140,5 +155,24 @@ def setup(public_url):
     log.info("Бот @%s подключён, webhook: %s/tg/webhook", BOT["username"], public_url)
 
 
+def setup_support(public_url):
+    """Настройка бота поддержки."""
+    if not SUPPORT_TOKEN or not public_url:
+        return
+    me = call("getMe", _token=SUPPORT_TOKEN)
+    if not me:
+        log.warning("Не удалось подключиться к боту поддержки — проверьте SUPPORT_BOT_TOKEN")
+        return
+    SUPPORT["username"] = me.get("username")
+    call("setWebhook", _token=SUPPORT_TOKEN, url=public_url + "/tg/support", secret_token=SUPPORT_SECRET,
+         allowed_updates=["message", "my_chat_member"])
+    call("setMyCommands", _token=SUPPORT_TOKEN, commands=[{"command": "start", "description": "Написать в поддержку"}])
+    call("setMyDescription", _token=SUPPORT_TOKEN, description=(
+        "Поддержка АвтоСервис KZ. Напишите вопрос — оператор ответит здесь же."))
+    call("setMyShortDescription", _token=SUPPORT_TOKEN, short_description="Поддержка АвтоСервис KZ")
+    log.info("Бот поддержки @%s подключён", SUPPORT["username"])
+
+
 def setup_in_background(public_url):
     threading.Thread(target=setup, args=(public_url,), daemon=True).start()
+    threading.Thread(target=setup_support, args=(public_url,), daemon=True).start()

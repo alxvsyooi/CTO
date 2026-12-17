@@ -12,6 +12,18 @@
   <main>
     <div class="page-head"><h1>Мои записи</h1></div>
     <div id="list"></div>
+
+    <!-- Смена пароля (на сайте; в Telegram пароль не нужен) -->
+    <details class="panel" id="pw-panel" hidden style="margin-top:24px">
+      <summary><b>Сменить пароль</b></summary>
+      <form id="pw-form" class="form" style="margin-top:16px">
+        <input name="old" type="password" placeholder="Текущий пароль" required autocomplete="current-password">
+        <input name="new" type="password" placeholder="Новый пароль (от 8 символов, буквы и цифры)" required minlength="8" autocomplete="new-password">
+        <p class="error" id="pw-error"></p>
+        <button class="btn">Сохранить</button>
+        <p class="hint">Забыли текущий? Выйдите и нажмите «Забыли пароль?» на странице входа.</p>
+      </form>
+    </details>
   </main>
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -52,7 +64,24 @@
       load();
     }
 
-    initHeader("my").then(me => (me ? load() : goLogin()));
+    document.getElementById("pw-form").onsubmit = async e => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        await api("/api/password/change", "POST", { old: f.old.value, new: f.new.value });
+        f.reset();
+        document.getElementById("pw-error").textContent = "";
+        showToast("Пароль изменён. На других устройствах нужно войти заново");
+      } catch (err) {
+        document.getElementById("pw-error").textContent = err.message;
+      }
+    };
+
+    initHeader("my").then(me => {
+      if (!me) return goLogin();
+      document.getElementById("pw-panel").hidden = IN_TG;
+      load();
+    });
   </script>
 </body>
 </html>

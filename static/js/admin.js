@@ -57,7 +57,7 @@ async function loadUsers() {
   const list = await api("/api/admin/users");
   el("tab-users").innerHTML = `
     <table>
-      <thead><tr><th>Имя</th><th>Телефон</th><th>ИП/ТОО</th><th>Регистрация</th><th>Роль</th></tr></thead><tbody>
+      <thead><tr><th>Имя</th><th>Телефон</th><th>ИП/ТОО</th><th>Регистрация</th><th>Роль</th><th>Пароль</th></tr></thead><tbody>
       ${list.map(u => `
         <tr>
           <td data-label="Имя"><b>${esc(u.name)}</b></td>
@@ -70,9 +70,22 @@ async function loadUsers() {
                 `<option value="${k}" ${k === u.role ? "selected" : ""}>${v}</option>`).join("")}
             </select>
           </td>
+          <td data-label="Пароль">${u.id === ME.id ? "" :
+            `<button class="btn small text" onclick="resetPassword(${u.id}, '${esc(u.name).replace(/'/g, "")}')">Сбросить</button>`}</td>
         </tr>`).join("")}
     </tbody></table>`;
   wrapCells(el("tab-users"));
+}
+
+// Временный пароль для тех, у кого нет Telegram (с Telegram пользователь восстановит сам по коду)
+async function resetPassword(id, name) {
+  if (!confirm(`Выдать временный пароль пользователю ${name}? Старый пароль перестанет работать.`)) return;
+  try {
+    const r = await api(`/api/admin/users/${id}/password`, "POST");
+    prompt("Временный пароль — передайте его пользователю. Он сможет сменить его в «Мои записи»:", r.password);
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 async function setRole(id, role) {

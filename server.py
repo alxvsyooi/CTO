@@ -2,7 +2,12 @@
 import json
 import os
 import re
+import hashlib
+import hmac
 import secrets
+import time
+from urllib.parse import urlparse
+import sys
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 
@@ -37,6 +42,9 @@ app.config["SECRET_KEY"] = load_secret_key()
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0  # браузер всегда проверяет свежесть файлов
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
 app.json.ensure_ascii = False
+app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024        # запросы больше 1 МБ не принимаем
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"          # cookie не уходит с чужих сайтов
+app.config["SESSION_COOKIE_HTTPONLY"] = True           # cookie недоступна скриптам на странице
 
 # Токен входа: в Telegram Mini App (особенно в Telegram Web) cookie могут не работать,
 # поэтому после входа выдаём подписанный токен, а браузер шлёт его в заголовке Authorization
@@ -46,6 +54,86 @@ TOKEN_AGE = 30 * 24 * 3600
 # Адрес сайта: задаётся вручную (PUBLIC_URL) или берётся из Railway автоматически
 PUBLIC_URL = (os.environ.get("PUBLIC_URL") or (
     "https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"] if os.environ.get("RAILWAY_PUBLIC_DOMAIN") else "")).rstrip("/")
+app.config["SESSION_COOKIE_SECURE"] = PUBLIC_URL.startswith("https://")  # cookie только по https
+
+
+# ---------- Защита ----------
+
+@app.before_request
+def csrf_guard():
+    """Защита от подделки запросов с чужих сайтов: изменяющие запросы принимаем только
+    в формате JSON и только со своего адреса."""
+    if request.method in ("GET", "HEAD", "OPTIONS") or not request.path.startswith("/api/"):
+        return None
+    origin = request.headers.get("Origin")
+    if origin and urlparse(origin).netloc != request.host:
+        return error("Запрос с чужого сайта отклонён", 403)
+    if not request.is_json:
+        return error("Нужен JSON", 415)
+    return None
+
+
+@app.after_request
+def security_headers(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    # Встраивать сайт в чужие страницы нельзя, кроме Telegram (там работает Mini App)
+    resp.headers["Content-Security-Policy"] = "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+    resp.headers["Permissions-Policy"] = "geolocation=(self), camera=(), microphone=()"
+    if app.config["SESSION_COOKIE_SECURE"]:
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def client_ip():
+    # Railway ставит адрес клиента первым в X-Forwarded-For
+    return (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()
+
+
+def limited(key, limit, window):
+    """Превышен ли лимит попыток (без увеличения счётчика)."""
+    row = db().execute("SELECT count, start FROM rate_limits WHERE key = ?", (key,)).fetchone()
+    return bool(row and time.time() - row["start"] < window and row["count"] >= limit)
+
+
+def hit(key, window):
+    """Засчитать попытку."""
+    now = time.time()
+    row = db().execute("SELECT count, start FROM rate_limits WHERE key = ?", (key,)).fetchone()
+    if not row or now - row["start"] >= window:
+        db().execute("INSERT OR REPLACE INTO rate_limits (key, count, start) VALUES (?, 1, ?)", (key, now))
+    else:
+        db().execute("UPDATE rate_limits SET count = count + 1 WHERE key = ?", (key,))
+    db().commit()
+
+
+def clear_limit(key):
+    db().execute("DELETE FROM rate_limits WHERE key = ?", (key,))
+    db().commit()
+
+
+WEAK = {"12345678", "123456789", "1234567890", "password", "qwerty123", "11111111", "00000000",
+        "87654321", "qwertyui", "пароль123", "admin123", "iloveyou"}
+
+
+def password_problem(pw):
+    """Текст ошибки, если пароль слишком простой, иначе None."""
+    if len(pw) < 8:
+        return "Пароль должен быть не короче 8 символов"
+    if len(pw) > 128:
+        return "Слишком длинный пароль"
+    if pw.lower() in WEAK or len(set(pw)) < 4:
+        return "Слишком простой пароль, придумайте другой"
+    if pw.isdigit() or pw.isalpha():
+        return "Пароль должен содержать и буквы, и цифры"
+    return None
+
+
+def password_version(password_hash):
+    """Короткий отпечаток пароля: после смены пароля старые входы перестают работать."""
+    return hashlib.sha256(password_hash.encode()).hexdigest()[:12]
 
 
 def now_kz():
@@ -67,26 +155,38 @@ def close_db(_):
         conn.close()
 
 
-USER_COLS = "id, phone, name, role, tg_id, tg_username, org_type, org_name"
+USER_COLS = "id, phone, name, role, tg_id, tg_username, org_type, org_name, bot_mode"
 
 
 def current_user():
-    uid = None
+    uid, pv = None, None
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
         try:
-            uid = TOKENS.loads(auth[7:], max_age=TOKEN_AGE)
-        except BadSignature:
+            uid, pv = TOKENS.loads(auth[7:], max_age=TOKEN_AGE)
+        except (BadSignature, TypeError, ValueError):
             uid = None
     if not uid:
-        uid = session.get("user_id")
+        uid, pv = session.get("user_id"), session.get("pv")
     if not uid:
         return None
-    return db().execute(f"SELECT {USER_COLS} FROM users WHERE id = ?", (uid,)).fetchone()
+    row = db().execute(f"SELECT {USER_COLS}, password_hash FROM users WHERE id = ?", (uid,)).fetchone()
+    if not row or pv != password_version(row["password_hash"]):
+        return None  # пароль сменили — старый вход больше не действует
+    return row
 
 
 def make_token(uid):
-    return TOKENS.dumps(uid)
+    ph = db().execute("SELECT password_hash FROM users WHERE id = ?", (uid,)).fetchone()[0]
+    return TOKENS.dumps([uid, password_version(ph)])
+
+
+def start_session(uid):
+    ph = db().execute("SELECT password_hash FROM users WHERE id = ?", (uid,)).fetchone()[0]
+    session.clear()
+    session.permanent = True
+    session["user_id"] = uid
+    session["pv"] = password_version(ph)
 
 
 def error(text, code=400):
@@ -213,8 +313,11 @@ def register():
         return error("Неверный номер телефона")
     if not name:
         return error("Укажите имя")
-    if len(password) < 6:
-        return error("Пароль должен быть не короче 6 символов")
+    if password_problem(password):
+        return error(password_problem(password))
+    if limited(f"reg:{client_ip()}", 10, 3600):
+        return error("Слишком много регистраций с вашего адреса. Попробуйте через час", 429)
+    hit(f"reg:{client_ip()}", 3600)
     if db().execute("SELECT 1 FROM users WHERE phone = ?", (phone,)).fetchone():
         return error("Этот номер уже зарегистрирован")
 
@@ -227,8 +330,7 @@ def register():
     else:
         uid = database.add_user(db(), phone, name, password, "client")
     db().commit()
-    session.permanent = True
-    session["user_id"] = uid
+    start_session(uid)
     user = db().execute(f"SELECT {USER_COLS} FROM users WHERE id = ?", (uid,)).fetchone()
     return jsonify({**user_json(user), "token": make_token(uid)})
 
@@ -269,12 +371,107 @@ def become_owner():
 def login():
     data = request.get_json(force=True)
     phone = normalize_phone(data.get("phone"))
+    # Защита от подбора: 5 неверных попыток на номер или 30 с одного адреса — пауза 15 минут
+    keys = [(f"login:{phone}", 5), (f"loginip:{client_ip()}", 30)]
+    if any(limited(k, n, 900) for k, n in keys):
+        return error("Слишком много неудачных попыток. Подождите 15 минут или восстановите пароль", 429)
     user = db().execute("SELECT * FROM users WHERE phone = ?", (phone,)).fetchone() if phone else None
     if not user or not check_password_hash(user["password_hash"], data.get("password") or ""):
+        for k, _ in keys:
+            hit(k, 900)
         return error("Неверный телефон или пароль", 401)
-    session.permanent = True
-    session["user_id"] = user["id"]
+    clear_limit(f"login:{phone}")
+    start_session(user["id"])
     return jsonify({**user_json(user), "token": make_token(user["id"])})
+
+
+# ---------- Восстановление и смена пароля ----------
+
+CODE_TTL = 600  # код действует 10 минут
+
+
+def code_hash(code):
+    return hmac.new(app.config["SECRET_KEY"].encode(), code.encode(), hashlib.sha256).hexdigest()
+
+
+def send_reset_code(user_id):
+    """Создаёт одноразовый код и отправляет его в Telegram. False — если Telegram не привязан."""
+    u = db().execute("SELECT tg_id FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not u or not u["tg_id"] or not tg.ENABLED:
+        return False
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    db().execute("INSERT OR REPLACE INTO password_codes (user_id, code_hash, expires_at, attempts) VALUES (?,?,?,0)",
+                 (user_id, code_hash(code), time.time() + CODE_TTL))
+    db().commit()
+    tg.send(u["tg_id"], f"🔐 Код для смены пароля: <code>{code}</code>\n\nДействует 10 минут. "
+                        "Никому его не сообщайте. Если вы не запрашивали смену пароля — ничего не делайте, "
+                        "пароль останется прежним.")
+    return True
+
+
+@app.post("/api/password/forgot")
+def password_forgot():
+    phone = normalize_phone(request.get_json(force=True).get("phone"))
+    if not phone:
+        return error("Неверный номер телефона")
+    if limited(f"forgot:{phone}", 3, 3600) or limited(f"forgotip:{client_ip()}", 10, 3600):
+        return error("Слишком много запросов. Попробуйте через час", 429)
+    hit(f"forgot:{phone}", 3600)
+    hit(f"forgotip:{client_ip()}", 3600)
+    user = db().execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone()
+    if user:
+        send_reset_code(user["id"])
+    # Ответ одинаковый для всех номеров, чтобы нельзя было узнать, кто зарегистрирован
+    return jsonify({"ok": True, "bot": tg.BOT["username"]})
+
+
+@app.post("/api/password/reset")
+def password_reset():
+    data = request.get_json(force=True)
+    phone = normalize_phone(data.get("phone"))
+    code = re.sub(r"\D", "", str(data.get("code") or ""))
+    password = data.get("password") or ""
+    user = db().execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone() if phone else None
+    row = db().execute("SELECT * FROM password_codes WHERE user_id = ?", (user["id"],)).fetchone() if user else None
+    if not row or row["expires_at"] < time.time() or row["attempts"] >= 5:
+        return error("Код неверный или устарел. Запросите новый")
+    if not hmac.compare_digest(row["code_hash"], code_hash(code)):
+        db().execute("UPDATE password_codes SET attempts = attempts + 1 WHERE user_id = ?", (user["id"],))
+        db().commit()
+        return error("Неверный код")
+    if password_problem(password):
+        return error(password_problem(password))
+    set_password(user["id"], password)
+    db().execute("DELETE FROM password_codes WHERE user_id = ?", (user["id"],))
+    db().commit()
+    clear_limit(f"login:{phone}")
+    start_session(user["id"])
+    me_row = db().execute(f"SELECT {USER_COLS} FROM users WHERE id = ?", (user["id"],)).fetchone()
+    return jsonify({**user_json(me_row), "token": make_token(user["id"])})
+
+
+def set_password(uid, password):
+    db().execute("UPDATE users SET password_hash = ? WHERE id = ?", (generate_password_hash(password), uid))
+    db().commit()
+    u = db().execute("SELECT tg_id FROM users WHERE id = ?", (uid,)).fetchone()
+    tg.send(u["tg_id"], "🔐 Пароль от АвтоСервис KZ изменён. Если это были не вы — срочно запросите "
+                        "новый код (/password) и сообщите администратору.")
+
+
+@app.post("/api/password/change")
+@login_required()
+def password_change():
+    data = request.get_json(force=True)
+    if limited(f"change:{g.user['id']}", 5, 900):
+        return error("Слишком много попыток. Подождите 15 минут", 429)
+    if not check_password_hash(g.user["password_hash"], data.get("old") or ""):
+        hit(f"change:{g.user['id']}", 900)
+        return error("Старый пароль неверный")
+    if password_problem(data.get("new") or ""):
+        return error(password_problem(data["new"]))
+    set_password(g.user["id"], data["new"])
+    start_session(g.user["id"])
+    return jsonify({"ok": True, "token": make_token(g.user["id"])})
 
 
 @app.post("/api/logout")
@@ -292,7 +489,7 @@ def me():
 @app.get("/api/bot")
 def bot_info():
     """Для сайта: есть ли бот и как его найти."""
-    return jsonify({"enabled": tg.ENABLED, "username": tg.BOT["username"]})
+    return jsonify({"enabled": tg.ENABLED, "username": tg.BOT["username"], "support": tg.SUPPORT["username"]})
 
 
 @app.post("/api/tg-auth")
@@ -343,10 +540,12 @@ def save_phone(user_id, phone, verified):
     # Объединяем: записи и СТО переносим на аккаунт с сайта, к нему привязываем Telegram
     db().execute("UPDATE bookings SET user_id = ? WHERE user_id = ?", (other["id"], user_id))
     db().execute("UPDATE stations SET owner_id = ? WHERE owner_id = ?", (other["id"], user_id))
+    db().execute("UPDATE OR IGNORE favorites SET user_id = ? WHERE user_id = ?", (other["id"], user_id))
+    db().execute("DELETE FROM favorites WHERE user_id = ?", (user_id,))
     role = max(other["role"], me_row["role"], key=lambda r: ROLE_RANK.get(r, 0))
     db().execute("UPDATE users SET tg_id = NULL WHERE id = ?", (user_id,))
-    db().execute("UPDATE users SET tg_id = ?, tg_username = ?, role = ? WHERE id = ?",
-                 (me_row["tg_id"], me_row["tg_username"], role, other["id"]))
+    db().execute("UPDATE users SET tg_id = ?, tg_username = ?, role = ?, bot_mode = ? WHERE id = ?",
+                 (me_row["tg_id"], me_row["tg_username"], role, me_row["bot_mode"], other["id"]))
     if not other["bin"] and me_row["bin"]:
         db().execute("UPDATE users SET bin = NULL WHERE id = ?", (user_id,))
         db().execute("UPDATE users SET org_type = ?, bin = ?, org_name = ? WHERE id = ?",
@@ -382,42 +581,69 @@ def station_slots(sid):
     return jsonify({"boxes": st["boxes"], "slots": slots})
 
 
-@app.post("/api/bookings")
-@login_required()
-def create_booking():
-    data = request.get_json(force=True)
+def make_booking(user, data):
+    """Создаёт запись (общая логика для сайта и текстового бота). Возвращает (id записи, ошибка)."""
     st = db().execute("SELECT * FROM stations WHERE id = ? AND approved = 1",
                       (data.get("station_id"),)).fetchone()
     if not st:
-        return error("СТО не найдено", 404)
+        return None, "СТО не найдено"
     day = valid_date(data.get("date"))
     hour = data.get("hour")
     now = now_kz()
     if not day or day < now.date() or day > now.date() + timedelta(days=30):
-        return error("Неверная дата")
+        return None, "Неверная дата"
     if hour not in work_hours(st) or (day == now.date() and hour <= now.hour):
-        return error("Неверное время")
+        return None, "Неверное время"
     services = [s["name"] for s in json.loads(st["services"])]
     if data.get("service") not in services:
-        return error("Выберите услугу")
+        return None, "Выберите услугу"
     car = (data.get("car") or "").strip()
     if not car:
-        return error("Укажите автомобиль")
-    if not real_phone(g.user["phone"]):
+        return None, "Укажите автомобиль"
+    if not real_phone(user["phone"]):
         # Номер нужен, чтобы СТО могло связаться с клиентом
         phone = normalize_phone(data.get("phone"))
         if not phone:
-            return error("Укажите номер телефона, чтобы СТО могло с вами связаться")
-        if save_phone(g.user["id"], phone, verified=False) is None:
-            return error("Этот номер уже привязан к другому аккаунту. Поделитесь номером через кнопку Telegram")
+            return None, "Укажите номер телефона, чтобы СТО могло с вами связаться"
+        if save_phone(user["id"], phone, verified=False) is None:
+            return None, "Этот номер уже привязан к другому аккаунту. Поделитесь номером через кнопку Telegram"
     if taken_count(st["id"], day.isoformat(), hour) >= st["boxes"]:
-        return error("Это время уже занято, выберите другое")
+        return None, "Это время уже занято, выберите другое"
     cur = db().execute(
         "INSERT INTO bookings (station_id, user_id, date, hour, service, car, note) VALUES (?,?,?,?,?,?,?)",
-        (st["id"], g.user["id"], day.isoformat(), hour, data["service"], car, (data.get("note") or "").strip()),
+        (st["id"], user["id"], day.isoformat(), hour, data["service"], car, (data.get("note") or "").strip()),
     )
     db().commit()
     notify_new_booking(cur.lastrowid)
+    return cur.lastrowid, None
+
+
+@app.post("/api/bookings")
+@login_required()
+def create_booking():
+    bid, err = make_booking(g.user, request.get_json(force=True))
+    if err:
+        return error(err, 404 if err == "СТО не найдено" else 400)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/favorites")
+@login_required()
+def favorites_list():
+    rows = db().execute("SELECT station_id FROM favorites WHERE user_id = ?", (g.user["id"],)).fetchall()
+    return jsonify([r[0] for r in rows])
+
+
+@app.post("/api/favorites/<int:sid>")
+@login_required()
+def favorites_toggle(sid):
+    if request.get_json(force=True).get("on"):
+        if not db().execute("SELECT 1 FROM stations WHERE id = ?", (sid,)).fetchone():
+            return error("Не найдено", 404)
+        db().execute("INSERT OR IGNORE INTO favorites (user_id, station_id) VALUES (?, ?)", (g.user["id"], sid))
+    else:
+        db().execute("DELETE FROM favorites WHERE user_id = ? AND station_id = ?", (g.user["id"], sid))
+    db().commit()
     return jsonify({"ok": True})
 
 
@@ -501,19 +727,33 @@ def owner_create_station():
     f, err = parse_station_form(request.get_json(force=True))
     if err:
         return error(err)
-    approved = 1 if g.user["role"] == "admin" else 0  # СТО владельца ждёт проверки
+    return jsonify({"id": insert_station(g.user, f)})
+
+
+def insert_station(user, f):
+    """Сохраняет новое СТО. У владельца оно ждёт проверки администратором."""
+    approved = 1 if user["role"] == "admin" else 0
     cur = db().execute(
         """INSERT INTO stations (owner_id, name, city, address, phone, description, lat, lng,
            open_hour, close_hour, boxes, services, approved)
            VALUES (:owner_id, :name, :city, :address, :phone, :description, :lat, :lng,
            :open_hour, :close_hour, :boxes, :services, :approved)""",
-        {**f, "owner_id": g.user["id"], "approved": approved},
+        {**f, "owner_id": user["id"], "approved": approved},
     )
     db().commit()
     if not approved:
-        notify_admins(f"🆕 Новое СТО ждёт проверки: <b>{tg.esc(f['name'])}</b>, {tg.esc(f['city'])}",
-                      "admin.html")
-    return jsonify({"id": cur.lastrowid})
+        notify_pending_station(cur.lastrowid)
+    return cur.lastrowid
+
+
+def update_station(sid, f):
+    db().execute(
+        """UPDATE stations SET name=:name, city=:city, address=:address, phone=:phone,
+           description=:description, lat=:lat, lng=:lng, open_hour=:open_hour,
+           close_hour=:close_hour, boxes=:boxes, services=:services WHERE id=:id""",
+        {**f, "id": sid},
+    )
+    db().commit()
 
 
 @app.put("/api/owner/stations/<int:sid>")
@@ -524,13 +764,7 @@ def owner_update_station(sid):
     f, err = parse_station_form(request.get_json(force=True))
     if err:
         return error(err)
-    db().execute(
-        """UPDATE stations SET name=:name, city=:city, address=:address, phone=:phone,
-           description=:description, lat=:lat, lng=:lng, open_hour=:open_hour,
-           close_hour=:close_hour, boxes=:boxes, services=:services WHERE id=:id""",
-        {**f, "id": sid},
-    )
-    db().commit()
+    update_station(sid, f)
     return jsonify({"ok": True})
 
 
@@ -626,7 +860,11 @@ def admin_stations():
 @app.post("/api/admin/stations/<int:sid>/approve")
 @login_required("admin")
 def admin_approve(sid):
-    approved = 1 if request.get_json(force=True).get("approved") else 0
+    set_approved(sid, 1 if request.get_json(force=True).get("approved") else 0)
+    return jsonify({"ok": True})
+
+
+def set_approved(sid, approved):
     db().execute("UPDATE stations SET approved = ? WHERE id = ?", (approved, sid))
     db().commit()
     row = db().execute("""SELECT s.name, u.tg_id FROM stations s JOIN users u ON u.id = s.owner_id
@@ -635,7 +873,6 @@ def admin_approve(sid):
         text = (f"✅ Ваше СТО <b>{tg.esc(row['name'])}</b> проверено и опубликовано. Клиенты уже видят его."
                 if approved else f"⏸ СТО <b>{tg.esc(row['name'])}</b> скрыто администратором.")
         tg.send(row["tg_id"], text, app_buttons("Открыть кабинет", "owner.html"))
-    return jsonify({"ok": True})
 
 
 @app.get("/api/admin/users")
@@ -657,6 +894,18 @@ def admin_set_role(uid):
     db().execute("UPDATE users SET role = ? WHERE id = ?", (role, uid))
     db().commit()
     return jsonify({"ok": True})
+
+
+@app.post("/api/admin/users/<int:uid>/password")
+@login_required("admin")
+def admin_reset_password(uid):
+    """Временный пароль для пользователя без Telegram. Показывается админу один раз."""
+    if not db().execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone():
+        return error("Не найдено", 404)
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+    temp = "".join(secrets.choice(alphabet) for _ in range(6)) + str(secrets.randbelow(90) + 10)
+    set_password(uid, temp)
+    return jsonify({"password": temp})
 
 
 # ---------- Уведомления в Telegram ----------
@@ -729,9 +978,19 @@ def notify_cancel_by_client(bid):
                 app_buttons("Открыть расписание", "owner.html"))
 
 
-def notify_admins(text, path=""):
+def notify_admins(text, path="", extra=None):
+    buttons = (extra or []) + (app_buttons("Открыть админку", path) or [])
     for row in db().execute("SELECT tg_id FROM users WHERE role = 'admin' AND tg_id IS NOT NULL"):
-        tg.send(row["tg_id"], text, app_buttons("Открыть админку", path))
+        tg.send(row["tg_id"], text, buttons or None)
+
+
+def notify_pending_station(sid):
+    st = db().execute("""SELECT s.*, u.org_type, u.org_name, u.bin FROM stations s
+                         JOIN users u ON u.id = s.owner_id WHERE s.id = ?""", (sid,)).fetchone()
+    org = f"\n🏢 {tg.esc(st['org_name'])} ({st['org_type']}, {st['bin']})" if st["bin"] else ""
+    notify_admins(f"🆕 <b>Новое СТО ждёт проверки</b>\n\n<b>{tg.esc(st['name'])}</b>\n"
+                  f"📍 {tg.esc(st['city'])}, {tg.esc(st['address'])}\n📞 {tg.esc(st['phone'])}{org}",
+                  "admin.html", [[{"text": "✅ Опубликовать", "callback_data": f"ap:{sid}:1"}]])
 
 
 def notify_new_owner(uid):
@@ -749,104 +1008,23 @@ def tg_webhook():
         return "forbidden", 403
     upd = request.get_json(force=True, silent=True) or {}
     try:
-        if "message" in upd:
-            handle_message(upd["message"])
-        elif "callback_query" in upd:
-            handle_callback(upd["callback_query"])
+        bot.handle_update(upd)
         db().commit()
     except Exception:
         app.logger.exception("Ошибка обработки сообщения бота")
     return "ok"  # Telegram ждёт 200, иначе будет присылать то же сообщение снова
 
 
-def phone_keyboard():
-    return {"keyboard": [[{"text": "📱 Поделиться номером", "request_contact": True}]],
-            "resize_keyboard": True, "one_time_keyboard": True}
-
-
-HELP = ("Я помогу найти СТО и записаться онлайн.\n\n"
-        "• Нажмите кнопку <b>«АвтоСервис»</b> внизу или «Открыть» ниже — откроется приложение с картой СТО\n"
-        "• /my — ваши записи\n"
-        "• /phone — указать номер телефона для записи\n\n"
-        "Владелец СТО? Откройте приложение → «Для СТО» и зарегистрируйтесь как ИП/ТОО. "
-        "Новые записи будут приходить сюда.")
-
-
-def handle_message(msg):
-    if msg.get("chat", {}).get("type") != "private" or "from" not in msg:
-        return
-    chat_id = msg["chat"]["id"]
-    user = get_or_create_tg_user(msg["from"])
-
-    if "contact" in msg:
-        c = msg["contact"]
-        if c.get("user_id") != msg["from"]["id"]:
-            tg.send(chat_id, "Пожалуйста, отправьте свой номер кнопкой «Поделиться номером».")
-            return
-        phone = normalize_phone(c.get("phone_number"))
-        if not phone:
-            tg.send(chat_id, "Сейчас поддерживаются только номера Казахстана (+7).",
-                    keyboard={"remove_keyboard": True})
-            return
-        save_phone(user["id"], phone, verified=True)
-        tg.send(chat_id, f"✅ Номер +{phone} сохранён. Теперь можно записываться.",
-                keyboard={"remove_keyboard": True})
-        tg.send(chat_id, "Откройте приложение:", app_buttons("🔧 Открыть АвтоСервис"))
-        return
-
-    text = (msg.get("text") or "").strip()
-    cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
-
-    if cmd == "/start":
-        name = tg.esc(msg["from"].get("first_name") or "")
-        tg.send(chat_id, f"Здравствуйте, {name}! 👋\n\n" + HELP, app_buttons("🔧 Открыть АвтоСервис"))
-        if not real_phone(user["phone"]):
-            tg.send(chat_id, "Чтобы СТО могли с вами связаться, поделитесь номером телефона:",
-                    keyboard=phone_keyboard())
-    elif cmd == "/phone":
-        tg.send(chat_id, "Нажмите кнопку ниже, чтобы отправить свой номер:", keyboard=phone_keyboard())
-    elif cmd == "/id":
-        tg.send(chat_id, f"Ваш Telegram ID: <code>{msg['from']['id']}</code>")
-    elif cmd == "/my":
-        rows = db().execute(
-            f"""SELECT b.id FROM bookings b WHERE b.user_id = ? AND b.status IN {ACTIVE} AND b.date >= ?
-                ORDER BY b.date, b.hour LIMIT 10""", (user["id"], now_kz().date().isoformat())).fetchall()
-        if not rows:
-            tg.send(chat_id, "У вас нет предстоящих записей.", app_buttons("🔧 Найти СТО"))
-            return
-        parts = []
-        for r in rows:
-            b = booking_full(r["id"])
-            parts.append(booking_text(b, False) + f"\nСтатус: {STATUS_TEXT[b['status']]}")
-        tg.send(chat_id, "📋 <b>Ваши записи</b>\n\n" + "\n\n".join(parts), app_buttons("Открыть мои записи", "my.html"))
-    else:
-        tg.send(chat_id, HELP, app_buttons("🔧 Открыть АвтоСервис"))
-
-
-def handle_callback(cq):
-    """Нажатие кнопок «Подтвердить / Отклонить» у владельца СТО."""
-    answer = lambda text: tg.call_async("answerCallbackQuery", callback_query_id=cq["id"], text=text)
-    parts = (cq.get("data") or "").split(":")
-    if len(parts) != 3 or parts[0] != "st" or parts[2] not in ("confirmed", "cancelled"):
-        return answer("Неизвестная команда")
-    bid, status = int(parts[1]), parts[2]
-    user = get_or_create_tg_user(cq["from"])
-    b = booking_full(bid)
-    owner_id = db().execute("SELECT owner_id FROM stations WHERE id = ?", (b["station_id"],)).fetchone()[0] if b else None
-    if not b or (owner_id != user["id"] and user["role"] != "admin"):
-        return answer("Нет доступа")
-    if b["status"] not in ACTIVE:
-        return answer(f"Запись уже {STATUS_TEXT[b['status']]}")
-    db().execute("UPDATE bookings SET status = ? WHERE id = ?", (status, bid))
-    db().commit()
-    notify_status(bid)
-    answer("Готово")
-    msg = cq.get("message")
-    if msg:
-        mark = "✅ Подтверждено" if status == "confirmed" else "❌ Отклонено"
-        tg.call_async("editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"],
-                      parse_mode="HTML", text=booking_text(booking_full(bid), True) + f"\n\n<b>{mark}</b>",
-                      reply_markup={"inline_keyboard": app_buttons("Открыть расписание", "owner.html") or []})
+@app.post("/tg/support")
+def tg_support_webhook():
+    if not tg.SUPPORT_TOKEN or request.headers.get("X-Telegram-Bot-Api-Secret-Token") != tg.SUPPORT_SECRET:
+        return "forbidden", 403
+    try:
+        support.handle_update(request.get_json(force=True, silent=True) or {})
+        db().commit()
+    except Exception:
+        app.logger.exception("Ошибка бота поддержки")
+    return "ok"
 
 
 # ---------- Страницы ----------
@@ -857,6 +1035,30 @@ def index():
 
 
 database.init_db(now_kz().date())
+
+
+def lock_demo_accounts():
+    """На боевом сайте известные всем демо-пароли (admin123 и т.п.) отключаем: иначе любой войдёт как админ.
+    Оставить их можно переменной DEMO_ACCOUNTS=1 (только для показа)."""
+    if os.environ.get("DEMO_ACCOUNTS") == "1" or not PUBLIC_URL.startswith("https://"):
+        return
+    conn = database.connect()
+    for phone, pw in database.DEMO_PASSWORDS.items():
+        row = conn.execute("SELECT id, password_hash FROM users WHERE phone = ?", (phone,)).fetchone()
+        if row and check_password_hash(row["password_hash"], pw):
+            conn.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                         (generate_password_hash(secrets.token_urlsafe(24)), row["id"]))
+            app.logger.warning("Демо-пароль для %s отключён", phone)
+    conn.commit()
+    conn.close()
+
+
+lock_demo_accounts()
+
+# Текстовая версия бота живёт в bot.py и пользуется функциями этого файла
+import bot  # noqa: E402
+import support  # noqa: E402
+bot.S = support.S = sys.modules[__name__]
 tg.setup_in_background(PUBLIC_URL)
 
 if __name__ == "__main__":

@@ -389,6 +389,9 @@ label.chip:has(input:checked) .icon { display: block; }
   display: grid; place-items: center;
 }
 .card-head h3 { margin-top: 1px; }
+.card-head > div { flex: 1; min-width: 0; }
+.fav-btn { margin: -4px -8px 0 0; color: var(--md-on-surface-variant); flex: 0 0 auto; }
+.fav-btn.on { color: #e6a700; }
 .meta { display: flex; flex-direction: column; gap: 6px; }
 .meta-line { display: flex; align-items: flex-start; gap: 8px; color: var(--md-on-surface-variant); font-size: 14px; line-height: 20px; min-width: 0; }
 .meta-line .icon { width: 18px; height: 18px; margin-top: 1px; }

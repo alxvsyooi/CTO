@@ -6,7 +6,7 @@ const markers = {}; // id СТО → маркер на карте
 
 // Иконки в статичной разметке
 document.getElementById("search-ico").setAttribute("d", ICONS.search);
-document.querySelector("label.chip .chk").outerHTML = icon("check");
+document.querySelectorAll("label.chip .chk").forEach(c => (c.outerHTML = icon("check")));
 document.getElementById("modal-close").innerHTML = icon("close");
 
 // ----- Карта -----
@@ -29,13 +29,18 @@ function markerIcon(code) {
 
 // ----- Фильтры -----
 const el = id => document.getElementById(id);
-["city", "service", "free-only"].forEach(id => el(id).addEventListener("change", render));
+let FAVS = new Set(); // id избранных СТО
+["city", "service", "free-only", "fav-only"].forEach(id => el(id).addEventListener("change", render));
 el("search").addEventListener("input", render);
 
 async function load() {
   const data = await api("/api/stations");
   STATIONS = data.stations;
   NOW = data.now;
+  if (ME) {
+    FAVS = new Set(await api("/api/favorites").catch(() => []));
+    el("fav-chip").hidden = false;
+  }
 
   fillSelect(el("city"), [...new Set(STATIONS.map(s => s.city))].sort());
   fillSelect(el("service"), [...new Set(STATIONS.flatMap(s => s.services.map(x => x.name)))].sort());
@@ -57,7 +62,8 @@ function filtered() {
     (!city || s.city === city) &&
     (!service || s.services.some(x => x.name === service)) &&
     (!q || (s.name + " " + s.address).toLowerCase().includes(q)) &&
-    (!el("free-only").checked || s.status.code === "free")
+    (!el("free-only").checked || s.status.code === "free") &&
+    (!el("fav-only").checked || FAVS.has(s.id))
   );
 }
 
@@ -88,7 +94,9 @@ function render() {
   // Карточки
   const box = el("stations");
   if (!list.length) {
-    box.innerHTML = '<p class="muted empty">Ничего не найдено. Попробуйте изменить фильтры.</p>';
+    box.innerHTML = el("fav-only").checked && !FAVS.size
+      ? '<p class="muted empty">В избранном пока пусто. Нажмите ☆ на карточке СТО, чтобы добавить.</p>'
+      : '<p class="muted empty">Ничего не найдено. Попробуйте изменить фильтры.</p>';
     return;
   }
   box.innerHTML = list.map(s => `
@@ -99,6 +107,9 @@ function render() {
           <h3>${esc(s.name)}</h3>
           <div class="muted small">${esc(s.city)}</div>
         </div>
+        <button class="icon-btn state fav-btn ${FAVS.has(s.id) ? "on" : ""}" onclick="toggleFav(${s.id})"
+          title="${FAVS.has(s.id) ? "Убрать из избранного" : "В избранное"}" aria-label="Избранное">
+          ${icon(FAVS.has(s.id) ? "star-fill" : "star")}</button>
       </div>
       <span class="status ${s.status.code}">${esc(s.status.text)}</span>
       <div class="meta">
@@ -113,6 +124,20 @@ function render() {
         <button class="btn" onclick="openBooking(${s.id})">Записаться</button>
       </div>
     </div>`).join("");
+}
+
+async function toggleFav(id) {
+  if (!ME) return goLogin();
+  const on = !FAVS.has(id);
+  try {
+    await api(`/api/favorites/${id}`, "POST", { on });
+    on ? FAVS.add(id) : FAVS.delete(id);
+    haptic();
+    showToast(on ? "Добавлено в избранное" : "Убрано из избранного");
+    render();
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 function showOnMap(id) {

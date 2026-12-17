@@ -58,7 +58,48 @@ CREATE TABLE IF NOT EXISTS bookings (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_bookings_slot ON bookings(station_id, date, hour);
+
+-- Избранные СТО пользователя
+CREATE TABLE IF NOT EXISTS favorites (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    station_id INTEGER NOT NULL REFERENCES stations(id),
+    PRIMARY KEY (user_id, station_id)
+);
+
+-- Счётчики попыток (защита от подбора пароля и спама)
+CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    start REAL NOT NULL
+);
+
+-- Одноразовые коды для смены пароля (приходят в Telegram)
+CREATE TABLE IF NOT EXISTS password_codes (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id),
+    code_hash TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0
+);
+
+-- Бот поддержки: какое сообщение у администратора от какого пользователя (для ответов реплаем)
+CREATE TABLE IF NOT EXISTS support_map (
+    admin_chat INTEGER NOT NULL,
+    admin_msg INTEGER NOT NULL,
+    user_chat INTEGER NOT NULL,
+    PRIMARY KEY (admin_chat, admin_msg)
+);
+
+-- Где пользователь находится в диалоге с текстовым ботом (например, «ждём БИН»)
+CREATE TABLE IF NOT EXISTS bot_state (
+    tg_id INTEGER PRIMARY KEY,
+    state TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL DEFAULT '{}'
+);
 """
+
+
+# Пароли демо-аккаунтов (на боевом сайте отключаются, см. server.lock_demo_accounts)
+DEMO_PASSWORDS = {"77000000000": "admin123", "77010000001": "owner123", "77020000002": "client123"}
 
 
 def connect():
@@ -83,7 +124,8 @@ def migrate(conn):
     """Добавляет новые колонки в уже существующую базу (на сервере)."""
     cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
     for col, typ in (("org_type", "TEXT"), ("bin", "TEXT"), ("org_name", "TEXT"),
-                     ("tg_id", "INTEGER"), ("tg_username", "TEXT")):
+                     ("tg_id", "INTEGER"), ("tg_username", "TEXT"),
+                     ("bot_mode", "TEXT")):  # bot_mode: client / owner — какое меню показывать в боте
         if col not in cols:
             conn.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_bin ON users(bin)")
