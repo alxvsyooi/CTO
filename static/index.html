@@ -49,6 +49,11 @@
       <form id="booking-form" class="form">
         <input name="car" placeholder="Марка, модель, год (например, Toyota Camry 2018)" required>
         <textarea name="note" rows="2" placeholder="Комментарий (необязательно)"></textarea>
+        <div id="m-phone-box" class="phone-box" hidden>
+          <h3>5. Телефон для связи</h3>
+          <input name="phone" type="tel" inputmode="tel" placeholder="+7 7XX XXX XX XX" autocomplete="tel">
+          <button type="button" class="btn secondary block" id="m-share-phone" hidden><span data-icon="call"></span>Поделиться номером из Telegram</button>
+        </div>
         <p class="error" id="m-error"></p>
         <button type="submit" class="btn block">Записаться</button>
       </form>
@@ -56,6 +61,7 @@
   </div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="/js/icons.js"></script>
   <script src="/js/common.js"></script>
   <script src="/js/client.js"></script>

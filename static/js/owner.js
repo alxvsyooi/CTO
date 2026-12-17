@@ -100,7 +100,9 @@ async function loadSchedule() {
 
 function bookingLine(b) {
   const who = b.user_id
-    ? `${esc(b.client_name)} · <a href="tel:+${esc(b.client_phone)}">${formatPhone(b.client_phone)}</a>`
+    ? esc(b.client_name) +
+      (/^7\d{10}$/.test(b.client_phone || "") ? ` · <a href="tel:+${esc(b.client_phone)}">${formatPhone(b.client_phone)}</a>` : "") +
+      (b.client_tg ? ` · <a href="https://t.me/${esc(b.client_tg)}" target="_blank">@${esc(b.client_tg)}</a>` : "")
     : `<span class="muted">без записи</span>`;
   const actions = [];
   if (b.status === "new") actions.push(`<button class="btn small green" onclick="setStatus(${b.id},'confirmed')">Подтвердить</button>`);

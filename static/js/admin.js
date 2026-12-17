@@ -61,7 +61,7 @@ async function loadUsers() {
       ${list.map(u => `
         <tr>
           <td data-label="Имя"><b>${esc(u.name)}</b></td>
-          <td data-label="Телефон">${formatPhone(u.phone)}</td>
+          <td data-label="Телефон">${formatPhone(u.phone)}${u.tg_username ? `<br><span class="muted small">@${esc(u.tg_username)}</span>` : u.tg_id ? '<br><span class="muted small">Telegram</span>' : ""}</td>
           <td data-label="ИП/ТОО" class="small">${orgCell(u) || '<span class="muted">—</span>'}</td>
           <td data-label="Регистрация" class="small">${esc(u.created_at.slice(0, 10))}</td>
           <td data-label="Роль">

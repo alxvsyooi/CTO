@@ -147,13 +147,41 @@ function openBooking(id) {
   const wanted = el("service").value;
   if (s.services.some(x => x.name === wanted)) sel.value = wanted;
 
+  // Номер спрашиваем только у тех, кто вошёл через Telegram и ещё не указал его
+  el("m-phone-box").hidden = !!ME.phone;
+  el("m-share-phone").hidden = !(IN_TG && TG.requestContact);
+
   renderDates();
   renderSlots();
   el("modal").hidden = false;
+  if (IN_TG) TG.BackButton.show();
 }
 
-el("modal-close").addEventListener("click", () => (el("modal").hidden = true));
-el("modal").addEventListener("click", e => { if (e.target === el("modal")) el("modal").hidden = true; });
+function closeModal() {
+  el("modal").hidden = true;
+  if (IN_TG) TG.BackButton.hide();
+}
+el("modal-close").addEventListener("click", closeModal);
+el("modal").addEventListener("click", e => { if (e.target === el("modal")) closeModal(); });
+if (IN_TG) TG.BackButton.onClick(closeModal); // системная кнопка «Назад» в Telegram
+
+// Кнопка «Поделиться номером»: Telegram сам отправит номер боту, а мы потом заберём его с сервера
+el("m-share-phone").addEventListener("click", () => {
+  TG.requestContact(async ok => {
+    if (!ok) return;
+    for (let i = 0; i < 10; i++) {           // ждём, пока бот получит номер (обычно 1–2 секунды)
+      await new Promise(r => setTimeout(r, 700));
+      const me = await api("/api/me").catch(() => null);
+      if (me && me.phone) {
+        ME = me;
+        el("m-phone-box").hidden = true;
+        haptic();
+        return showToast("Номер сохранён: " + formatPhone(me.phone));
+      }
+    }
+    showToast("Номер пока не пришёл — введите его вручную");
+  });
+});
 
 function renderDates() {
   const box = el("m-dates");
@@ -203,14 +231,18 @@ el("booking-form").addEventListener("submit", async e => {
       hour: current.hour,
       service: el("m-service").value,
       car: form.car.value,
-      note: form.note.value
+      note: form.note.value,
+      phone: form.phone.value
     });
+    if (!ME.phone && form.phone.value) ME = await api("/api/me");
     form.reset();
-    el("modal").hidden = true;
+    closeModal();
+    haptic();
     showToast(`Готово! Вы записаны на ${formatDate(current.date)} в ${pad(current.hour)}:00. Статус — в «Мои записи».`);
     load();
   } catch (err) {
     errBox.textContent = err.message;
+    haptic("error");
     renderSlots();
   }
 });

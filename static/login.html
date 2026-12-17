@@ -50,10 +50,24 @@
     </div>
   </main>
 
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="/js/icons.js"></script>
   <script src="/js/common.js"></script>
   <script>
+    // В Telegram вход автоматический — страница входа не нужна
+    if (IN_TG) location.replace("index.html");
     initHeader("login");
+
+    // На сайте показываем ссылку на бота, если он подключён
+    api("/api/bot").then(b => {
+      if (!b.enabled || !b.username) return;
+      const a = document.createElement("a");
+      a.className = "btn outlined block";
+      a.style.marginTop = "16px";
+      a.href = "https://t.me/" + b.username;
+      a.textContent = "Открыть в Telegram — без пароля";
+      document.querySelector(".auth-box").appendChild(a);
+    }).catch(() => {});
 
     const next = new URLSearchParams(location.search).get("next") || "index.html";
     // Пускаем только на свои страницы, чтобы ссылкой нельзя было увести на чужой сайт

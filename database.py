@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS users (
     org_type TEXT,                       -- для владельцев СТО: ИП или ТОО
     bin TEXT,                            -- БИН (ТОО) или ИИН (ИП), 12 цифр
     org_name TEXT,                       -- название ИП/ТОО
+    tg_id INTEGER,                       -- ID в Telegram (если пользователь пришёл через бота)
+    tg_username TEXT,                    -- @username в Telegram
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -80,10 +82,12 @@ def init_db(today):
 def migrate(conn):
     """Добавляет новые колонки в уже существующую базу (на сервере)."""
     cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
-    for col in ("org_type", "bin", "org_name"):
+    for col, typ in (("org_type", "TEXT"), ("bin", "TEXT"), ("org_name", "TEXT"),
+                     ("tg_id", "INTEGER"), ("tg_username", "TEXT")):
         if col not in cols:
-            conn.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+            conn.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_bin ON users(bin)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_tg ON users(tg_id)")
 
 
 def add_user(conn, phone, name, password, role, org_type=None, bin=None, org_name=None):

@@ -1,14 +1,58 @@
 // Общие функции для всех страниц
 
+// ---------- Telegram Mini App ----------
+// Если страница открыта внутри Telegram, там есть объект Telegram.WebApp с данными пользователя
+const TG = window.Telegram && window.Telegram.WebApp;
+const IN_TG = !!(TG && TG.initData);
+if (IN_TG) {
+  document.documentElement.classList.add("in-tg");
+  TG.ready();
+  TG.expand();
+  try {
+    TG.setHeaderColor("#fff8f6");
+    TG.setBackgroundColor("#fff8f6");
+    TG.disableVerticalSwipes && TG.disableVerticalSwipes(); // чтобы прокрутка карты не закрывала приложение
+  } catch (e) { /* старые версии Telegram */ }
+}
+
+// Токен входа храним в браузере: внутри Telegram cookie работают не везде
+const auth = {
+  get: () => localStorage.getItem("token"),
+  set: t => t && localStorage.setItem("token", t),
+  clear: () => localStorage.removeItem("token")
+};
+
+// Вход через Telegram выполняется один раз при открытии приложения
+let tgLogin = null;
+function ensureTgLogin() {
+  if (!IN_TG) return Promise.resolve();
+  if (!tgLogin) {
+    tgLogin = fetch("/api/tg-auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ initData: TG.initData })
+    }).then(r => r.json()).then(d => auth.set(d && d.token)).catch(() => {});
+  }
+  return tgLogin;
+}
+
+// Вибрация в Telegram (на сайте ничего не делает)
+function haptic(type = "success") {
+  if (IN_TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred(type);
+}
+
 // Запрос к серверу. Возвращает данные или выбрасывает ошибку с текстом от сервера.
 async function api(url, method = "GET", body = null) {
+  await ensureTgLogin();
   const opts = { method, headers: {} };
+  if (auth.get()) opts.headers["Authorization"] = "Bearer " + auth.get();
   if (body) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => null);
+  if (data && data.token) auth.set(data.token); // вход или регистрация
   if (!res.ok) {
     const err = new Error((data && data.error) || "Ошибка сервера");
     err.status = res.status;
@@ -26,7 +70,9 @@ function esc(value) {
 
 const pad = n => String(n).padStart(2, "0");
 const formatDate = key => key.split("-").reverse().join(".");
-const formatPhone = p => "+" + p[0] + " " + p.slice(1, 4) + " " + p.slice(4, 7) + " " + p.slice(7, 9) + " " + p.slice(9);
+const formatPhone = p => p && /^7\d{10}$/.test(p)
+  ? "+" + p[0] + " " + p.slice(1, 4) + " " + p.slice(4, 7) + " " + p.slice(7, 9) + " " + p.slice(9)
+  : "—";
 const formatPrice = n => Number(n).toLocaleString("ru-RU") + " ₸";
 
 function hoursText(s) {
@@ -72,6 +118,7 @@ async function initHeader(active) {
   const links = [["index.html", "map", "Найти СТО", "index"]];
   if (ME) links.push(["my.html", "event_note", "Мои записи", "my"]);
   if (ME && (ME.role === "owner" || ME.role === "admin")) links.push(["owner.html", "car_repair", "Кабинет", "owner"]);
+  if (ME && ME.role === "client") links.push(["partner.html", "storefront", "Для СТО", "partner"]);
   if (ME && ME.role === "admin") links.push(["admin.html", "admin_panel_settings", "Админ", "admin"]);
   if (!ME) links.push(["login.html", "login", "Войти", "login"]);
 
@@ -89,7 +136,7 @@ async function initHeader(active) {
           <span class="avatar">${esc(ME.name.trim()[0] || "?").toUpperCase()}</span>
           <span class="user-name">${esc(ME.name)}</span>
         </div>
-        <button class="icon-btn state" id="logout" title="Выйти" aria-label="Выйти">${icon("logout")}</button>` : ""}
+        ${IN_TG ? "" : `<button class="icon-btn state" id="logout" title="Выйти" aria-label="Выйти">${icon("logout")}</button>`}` : ""}
     </div>`;
   document.body.prepend(header);
 
@@ -111,6 +158,7 @@ async function initHeader(active) {
   const out = document.getElementById("logout");
   if (out) out.addEventListener("click", async () => {
     await api("/api/logout", "POST");
+    auth.clear();
     location.href = "index.html";
   });
   return ME;
@@ -124,6 +172,7 @@ document.addEventListener("DOMContentLoaded", () => fillIcons());
 
 // Отправляет на страницу входа и потом возвращает обратно
 function goLogin() {
+  if (IN_TG) return showToast("Не удалось войти через Telegram. Закройте и откройте приложение заново");
   location.href = "login.html?next=" + encodeURIComponent(location.pathname + location.search);
 }
 

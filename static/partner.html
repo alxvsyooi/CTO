@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Для СТО — АвтоСервис KZ</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#1d2330">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <main>
+    <div class="panel auth-box">
+      <h1 style="margin-bottom:16px">Подключить СТО</h1>
+      <!-- Только ИП или ТОО — чтобы отсеять фейковые сервисы -->
+      <form id="org-form" class="form">
+        <p class="hint">Зарегистрируйте организацию, добавьте своё СТО и получайте записи клиентов прямо в Telegram. Администратор проверит данные перед публикацией.</p>
+        <div class="row" style="gap:24px">
+          <label class="checkbox" style="flex:0 0 auto"><input type="radio" name="org_type" value="ТОО" checked> ТОО</label>
+          <label class="checkbox" style="flex:0 0 auto"><input type="radio" name="org_type" value="ИП"> ИП</label>
+        </div>
+        <input name="bin" inputmode="numeric" maxlength="12" placeholder="БИН (12 цифр)" required>
+        <input name="org_name" placeholder="Название, например ТОО «Мотор-Сервис»" required>
+        <p class="error" id="org-error"></p>
+        <button class="btn block">Зарегистрировать организацию</button>
+      </form>
+    </div>
+  </main>
+
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="/js/icons.js"></script>
+  <script src="/js/common.js"></script>
+  <script>
+    initHeader("partner").then(me => {
+      if (!me) return goLogin();
+      if (me.role !== "client") location.href = "owner.html";
+    });
+
+    const orgForm = document.getElementById("org-form");
+    orgForm.querySelectorAll("[name=org_type]").forEach(r => r.onchange = () => {
+      const isIP = orgForm.org_type.value === "ИП";
+      orgForm.bin.placeholder = isIP ? "ИИН (12 цифр)" : "БИН (12 цифр)";
+      orgForm.org_name.placeholder = isIP ? "Название, например ИП Иванов" : "Название, например ТОО «Мотор-Сервис»";
+    });
+    orgForm.onsubmit = async e => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        await api("/api/become-owner", "POST", { org: { type: f.org_type.value, bin: f.bin.value, name: f.org_name.value } });
+        haptic();
+        location.href = "owner.html";
+      } catch (err) {
+        document.getElementById("org-error").textContent = err.message;
+        haptic("error");
+      }
+    };
+  </script>
+</body>
+</html>
