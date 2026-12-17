@@ -43,6 +43,9 @@ async function load() {
   }
 
   fillSelect(el("city"), [...new Set(STATIONS.map(s => s.city))].sort());
+  // При первом открытии — город из профиля (задаётся в боте: 👤 Профиль)
+  if (!load.done && ME && ME.city && [...el("city").options].some(o => o.value === ME.city)) el("city").value = ME.city;
+  load.done = true;
   fillSelect(el("service"), [...new Set(STATIONS.flatMap(s => s.services.map(x => x.name)))].sort());
   render();
 }

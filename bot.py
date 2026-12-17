@@ -27,10 +27,11 @@ CITIES = {
 # Нижнее меню (обычная клавиатура) для каждой роли
 B_FIND, B_FREE, B_FAV, B_MY = "🔍 Найти СТО", "🟢 Свободны сейчас", "⭐ Избранное", "📋 Мои записи"
 B_TODAY, B_TOMORROW, B_STATIONS, B_ADD = "📅 Записи сегодня", "📅 Завтра", "🏢 Мои СТО", "➕ Добавить СТО"
-B_HELP, B_ROLE = "❓ Помощь", "🔁 Сменить роль"
-CLIENT_KB = {"keyboard": [[B_FIND, B_FREE], [B_FAV, B_MY], [B_HELP, B_ROLE]], "resize_keyboard": True,
+B_HELP, B_PROFILE = "❓ Помощь", "👤 Профиль"
+B_ROLE = "🔁 Сменить роль"  # старая кнопка — у кого осталась клавиатура, откроется профиль
+CLIENT_KB = {"keyboard": [[B_FIND, B_FREE], [B_FAV, B_MY], [B_HELP, B_PROFILE]], "resize_keyboard": True,
              "is_persistent": True, "input_field_placeholder": "Улица или название СТО"}
-OWNER_KB = {"keyboard": [[B_TODAY, B_TOMORROW], [B_STATIONS, B_ADD], [B_HELP, B_ROLE]], "resize_keyboard": True,
+OWNER_KB = {"keyboard": [[B_TODAY, B_TOMORROW], [B_STATIONS, B_ADD], [B_HELP, B_PROFILE]], "resize_keyboard": True,
             "is_persistent": True}
 
 CLIENT_COMMANDS = [
@@ -39,7 +40,7 @@ CLIENT_COMMANDS = [
     {"command": "fav", "description": "Избранные СТО"},
     {"command": "my", "description": "Мои записи"},
     {"command": "app", "description": "Открыть приложение с картой"},
-    {"command": "role", "description": "Сменить роль: клиент / владелец"},
+    {"command": "profile", "description": "Профиль: имя, телефон, город, роль"},
     {"command": "password", "description": "Код для смены пароля на сайте"},
     {"command": "support", "description": "Связаться с поддержкой"},
     {"command": "help", "description": "Помощь"},
@@ -50,7 +51,7 @@ OWNER_COMMANDS = [
     {"command": "stations", "description": "Мои СТО"},
     {"command": "add", "description": "Добавить СТО"},
     {"command": "app", "description": "Открыть кабинет в приложении"},
-    {"command": "role", "description": "Сменить роль: клиент / владелец"},
+    {"command": "profile", "description": "Профиль: имя, телефон, город, роль"},
     {"command": "password", "description": "Код для смены пароля на сайте"},
     {"command": "support", "description": "Связаться с поддержкой"},
     {"command": "help", "description": "Помощь"},
@@ -202,7 +203,7 @@ def show_menu(chat_id, user, intro=None):
         send(chat_id, text, keyboard=OWNER_KB)
     else:
         text = intro or "👤 <b>Меню клиента</b>"
-        text += ("\n\n🔍 Найти СТО — по городу и улице\n🟢 Свободны сейчас — где можно заехать прямо сейчас\n"
+        text += ("\n\n🔍 Найти СТО — в вашем городе, можно написать улицу\n🟢 Свободны сейчас — где можно заехать прямо сейчас\n"
                  "⭐ Избранное — ваши СТО\n📋 Мои записи — посмотреть и отменить\n\n"
                  "Можно просто написать улицу или название СТО. Карта — кнопка «АвтоСервис» внизу слева.")
         send(chat_id, text, keyboard=CLIENT_KB)
@@ -214,7 +215,7 @@ HELP_CLIENT = ("❓ <b>Как пользоваться</b>\n\n"
                "• <b>Приложение с картой</b> — кнопка «АвтоСервис» слева от поля ввода или /app\n\n"
                "⭐ Добавляйте СТО в избранное — кнопка в карточке СТО\n"
                "📋 Мои записи — там же можно отменить запись\n"
-               "🔁 /role — сменить роль (клиент / владелец СТО)\n"
+               "👤 Профиль — имя, телефон, город и смена роли (клиент / владелец СТО)\n"
                "🔐 /password — код для смены пароля на сайте\n"
                "🆘 /support — связаться с поддержкой\n"
                "/cancel — прервать текущее действие")
@@ -224,7 +225,7 @@ HELP_OWNER = ("❓ <b>Помощь для владельца</b>\n\n"
               "• ➕ <b>Добавить СТО</b> — пошагово, после проверки администратором сервис увидят клиенты\n"
               "• Новые записи приходят сообщением с кнопками «Подтвердить / Отклонить»\n"
               "• Полный кабинет с расписанием — кнопка «АвтоСервис» или /app\n\n"
-              "🔁 /role — переключиться в режим клиента\n🆘 /support — связаться с поддержкой\n"
+              "👤 Профиль — имя, телефон, город, переключение в меню клиента\n🆘 /support — связаться с поддержкой\n"
               "/cancel — прервать текущее действие")
 
 
@@ -269,7 +270,10 @@ def on_message(msg):
         return show_menu(chat_id, user, f"👋 С возвращением, {name}!\n\n" +
                          ("🔧 <b>Меню владельца СТО</b>" if user["bot_mode"] == "owner" and is_owner(user)
                           else "👤 <b>Меню клиента</b>"))
-    if cmd in ("/role",) or text == B_ROLE:
+    if cmd in ("/profile",) or text in (B_PROFILE, B_ROLE):
+        clear_state(user["tg_id"])
+        return profile(chat_id, user)
+    if cmd == "/role":
         clear_state(user["tg_id"])
         return ask_role(chat_id)
     if cmd == "/cancel" or text.lower() in ("отмена", "✖ отмена"):
@@ -298,7 +302,7 @@ def on_message(msg):
         return ask_phone(chat_id, "Нажмите кнопку ниже, чтобы отправить свой номер:")
 
     menu = {
-        "/find": find_cities, B_FIND: find_cities, B_FREE: free_now,
+        "/find": find_my_city, B_FIND: find_my_city, B_FREE: free_now,
         "/fav": favorites, B_FAV: favorites, "/my": my_bookings, B_MY: my_bookings,
         "/today": lambda c, u: owner_day_all(c, u, 0), B_TODAY: lambda c, u: owner_day_all(c, u, 0),
         B_TOMORROW: lambda c, u: owner_day_all(c, u, 1),
@@ -346,7 +350,9 @@ def on_contact(msg, user, state, data):
         return reg_finish(chat_id, user, data)
     if state == "bk_phone":
         return booking_confirm(chat_id, user, data)
-    show_menu(chat_id, user, f"✅ Номер {phone_text(phone)} сохранён.")
+    clear_state(user["tg_id"])
+    send(chat_id, "✅ Номер сохранён.", keyboard=menu_kb(user))
+    profile(chat_id, user)
 
 
 def reload_tg(user):
@@ -380,6 +386,10 @@ def on_callback(cq):
     try:
         if head == "role":
             note = choose_role(chat_id, user, parts[1])
+        elif head == "pf":
+            note = profile_action(chat_id, mid, user, parts[1] if len(parts) > 1 else "")
+        elif head == "pfc":
+            note = set_city(chat_id, mid, user, parts[1], parts[2] if len(parts) > 2 else "pf")
         elif head == "x":
             clear_state(user["tg_id"])
             edit(chat_id, mid, "Отменено.")
@@ -437,7 +447,10 @@ def choose_role(chat_id, user, role):
     clear_state(user["tg_id"])
     if role == "client":
         set_mode(user, "client")
-        show_menu(chat_id, reload(user), "Готово, вы — клиент 👤")
+        user = reload(user)
+        show_menu(chat_id, user, "Готово, вы — клиент 👤")
+        if not user["city"]:
+            ask_city(chat_id, None, "find", "🏙 Из какого вы города? Буду сразу показывать СТО в нём.")
         return None
     if is_owner(user):
         set_mode(user, "owner")
@@ -450,6 +463,73 @@ def choose_role(chat_id, user, role):
                   "Данные проверяет администратор.\n\n<b>Шаг 1 из 4.</b> Форма организации:",
          [[btn("ТОО", "reg:too"), btn("ИП", "reg:ip")]] + CANCEL)
     return None
+
+
+# ---------- Профиль ----------
+
+def menu_kb(user):
+    return OWNER_KB if user["bot_mode"] == "owner" and is_owner(user) else CLIENT_KB
+
+
+def profile(chat_id, user, mid=None):
+    owner_mode = user["bot_mode"] == "owner" and is_owner(user)
+    role = {"client": "клиент", "owner": "владелец СТО", "admin": "администратор"}.get(user["role"], user["role"])
+    # Номер под спойлером: на скриншоте он размыт, увидеть можно только нажав
+    phone = f"<tg-spoiler>{phone_text(user['phone'])}</tg-spoiler>" if S.real_phone(user["phone"]) else "не указан"
+    lines = ["👤 <b>Профиль</b>", "",
+             f"Имя: <b>{esc(user['name'])}</b>",
+             f"Телефон: {phone}",
+             f"Город: <b>{esc(user['city'])}</b>" if user["city"] else "Город: не выбран",
+             f"Роль: {role}"]
+    if user["org_name"]:
+        lines.append(f"Организация: {esc(user['org_name'])} ({user['org_type']})")
+    lines += ["", f"Сейчас меню: <b>{'владельца СТО' if owner_mode else 'клиента'}</b>"]
+    if S.real_phone(user["phone"]):
+        lines.append("<i>Номер скрыт — нажмите на него, чтобы увидеть.</i>")
+    switch = (btn("👤 Перейти в меню клиента", "role:client") if owner_mode else
+              btn("🔧 Перейти в меню владельца", "role:owner") if is_owner(user) else
+              btn("🔧 Я владелец СТО — зарегистрироваться", "role:owner"))
+    buttons = [[btn("✏️ Имя", "pf:name"), btn("🏙 Город", "pf:city")],
+               [btn("📱 Телефон", "pf:phone")],
+               [switch]]
+    (edit(chat_id, mid, "\n".join(lines), buttons) if mid else send(chat_id, "\n".join(lines), buttons))
+
+
+def profile_action(chat_id, mid, user, what):
+    if what == "name":
+        set_state(user["tg_id"], "pf_name")
+        send(chat_id, "Как вас зовут? Это имя увидит СТО при записи.", CANCEL)
+    elif what == "city":
+        ask_city(chat_id, mid, "pf")
+    elif what == "phone":
+        set_state(user["tg_id"], "pf_phone")
+        ask_phone(chat_id, "Нажмите «📱 Поделиться номером» — так номер подтверждается Telegram. Или напишите номер.")
+    else:
+        profile(chat_id, user, mid)
+    return None
+
+
+def pf_name(chat_id, user, data, text):
+    name = " ".join(text.split())[:50]
+    if len(name) < 2:
+        return send(chat_id, "❗ Слишком короткое имя", CANCEL)
+    db().execute("UPDATE users SET name = ? WHERE id = ?", (name, user["id"]))
+    db().commit()
+    clear_state(user["tg_id"])
+    profile(chat_id, reload(user))
+
+
+def pf_phone_text(chat_id, user, data, text):
+    phone = S.normalize_phone(text)
+    if not phone:
+        return send(chat_id, "❗ Номер в формате +7 7XX XXX XX XX или кнопка «Поделиться номером».")
+    if S.save_phone(user["id"], phone, verified=False) is None:
+        return send(chat_id, "❗ Этот номер уже привязан к другому аккаунту. Отправьте его кнопкой «Поделиться номером».")
+    db().commit()
+    clear_state(user["tg_id"])
+    user = reload_tg(user)
+    send(chat_id, "✅ Номер сохранён.", keyboard=menu_kb(user))
+    profile(chat_id, user)
 
 
 # ---------- Регистрация владельца ----------
@@ -468,7 +548,7 @@ def reg_bin(chat_id, user, data, text):
         return send(chat_id, f"❗ Неверный {word}: нужно 12 цифр с правильной контрольной цифрой. Попробуйте ещё раз.",
                     CANCEL)
     if data["type"] == "ТОО" and code[4] not in "456":
-        return send(chat_id, "❗ Это не БИН юридического лица. Если вы ИП — нажмите /role и выберите «ИП».", CANCEL)
+        return send(chat_id, "❗ Это не БИН юридического лица. Если вы ИП — откройте 👤 Профиль и зарегистрируйтесь заново как ИП.", CANCEL)
     if db().execute("SELECT 1 FROM users WHERE bin = ?", (code,)).fetchone():
         return send(chat_id, f"❗ Организация с таким {word} уже зарегистрирована.", CANCEL)
     data["bin"] = code
@@ -502,7 +582,7 @@ def reg_finish(chat_id, user, data):
     parsed, err = S.parse_org({"type": data["type"], "bin": data["bin"], "name": data["name"]})
     if err:
         clear_state(user["tg_id"])
-        return send(chat_id, "❗ " + err + "\nНачните заново: /role")
+        return send(chat_id, "❗ " + err + "\nНачните заново: 👤 Профиль")
     db().execute("UPDATE users SET role = CASE WHEN role = 'admin' THEN 'admin' ELSE 'owner' END, "
                  "org_type = ?, bin = ?, org_name = ? WHERE id = ?", (*parsed, user["id"]))
     db().commit()
@@ -520,6 +600,39 @@ def approved_stations():
     return db().execute("SELECT * FROM stations WHERE approved = 1 ORDER BY city, address").fetchall()
 
 
+def city_names():
+    """Города для выбора: сначала те, где есть СТО (по количеству), потом остальные крупные."""
+    with_st = [r["city"] for r in db().execute("SELECT city, COUNT(*) AS n FROM stations WHERE approved = 1 "
+                                                 "GROUP BY city ORDER BY n DESC, city")]
+    return with_st + [c for c in CITIES if c not in with_st]
+
+
+def ask_city(chat_id, mid, then, text="🏙 Выберите ваш город — сохраню его в профиле:"):
+    """then — что показать после выбора: find (список СТО), free (свободные сейчас), pf (профиль)."""
+    buttons = rows([btn(c, f"pfc:{c}:{then}") for c in city_names()], 2)
+    (edit(chat_id, mid, text, buttons) if mid else send(chat_id, text, buttons))
+
+
+def set_city(chat_id, mid, user, city, then):
+    db().execute("UPDATE users SET city = ? WHERE id = ?", (city, user["id"]))
+    db().commit()
+    user = reload(user)
+    if then == "free":
+        free_now(chat_id, user, mid)
+    elif then == "find":
+        city_list(chat_id, mid, user, city, 0)
+    else:
+        profile(chat_id, user, mid)
+    return f"Город: {city}"
+
+
+def find_my_city(chat_id, user, mid=None):
+    """«Найти СТО»: сразу город из профиля, иначе сначала спросим город."""
+    if not user["city"]:
+        return ask_city(chat_id, mid, "find")
+    city_list(chat_id, mid, user, user["city"], 0)
+
+
 def find_cities(chat_id, user, mid=None):
     cities = db().execute("SELECT city, COUNT(*) AS n FROM stations WHERE approved = 1 "
                           "GROUP BY city ORDER BY n DESC, city").fetchall()
@@ -532,7 +645,7 @@ def find_cities(chat_id, user, mid=None):
 
 def station_line(st, n):
     status = S.station_status(st)
-    return (f"<b>{n}. {esc(st['name'])}</b>\n📍 {esc(st['address'])}\n"
+    return (f"<b>{n}. {esc(st['name'])}</b>\n📍 {esc(st['city'])}, {esc(st['address'])}\n"
             f"{status_icon(status['code'])} {esc(status['text'])} · 🕘 {hours_text(st)}")
 
 
@@ -558,20 +671,29 @@ def list_message(title, stations, page, page_cb, back=None):
 
 def city_list(chat_id, mid, user, city, page):
     stations = [s for s in approved_stations() if s["city"] == city]
+    other = btn("🏙 Другой город", "cities")
     if not stations:
-        return edit(chat_id, mid, "В этом городе пока нет СТО.", [[btn("« Города", "cities")]])
-    text, buttons = list_message(f"🏙 <b>{esc(city)}</b> — СТО: {len(stations)}", stations, page,
-                                 lambda p: f"c:{city}:{p}", btn("« Города", "cities"))
-    edit(chat_id, mid, text, buttons)
+        text = f"🏙 <b>{esc(city)}</b>\n\nВ этом городе пока нет СТО. Посмотрите соседние города:"
+        return edit(chat_id, mid, text, [[other]]) if mid else send(chat_id, text, [[other]])
+    text, buttons = list_message(
+        f"🏙 <b>{esc(city)}</b> — СТО: {len(stations)}\n<i>Можно написать улицу, чтобы найти ближайшие</i>",
+        stations, page, lambda p: f"c:{city}:{p}", other)
+    edit(chat_id, mid, text, buttons) if mid else send(chat_id, text, buttons)
 
 
 def free_now(chat_id, user, mid=None, page=0):
-    stations = [s for s in approved_stations() if S.station_status(s)["code"] == "free"]
+    city = user["city"]
+    if not city:
+        return ask_city(chat_id, mid, "free", "🏙 В каком городе искать? Сохраню его в профиле:")
+    stations = [s for s in approved_stations() if s["city"] == city and S.station_status(s)["code"] == "free"]
+    change = btn("🏙 Сменить город", "pf:city")
     if not stations:
-        text, buttons = "Сейчас свободных СТО нет. Попробуйте записаться на время — 🔍 Найти СТО.", []
+        text = (f"🟢 <b>{esc(city)}</b>: сейчас свободных СТО нет.\n\n"
+                "Можно записаться на удобное время — откройте список СТО.")
+        buttons = [[btn("🔍 Все СТО города", f"c:{city}:0")], [change]]
     else:
-        text, buttons = list_message(f"🟢 <b>Свободны прямо сейчас</b>: {len(stations)}", stations, page,
-                                     lambda p: f"free:{p}")
+        text, buttons = list_message(f"🟢 <b>Свободны прямо сейчас — {esc(city)}</b>: {len(stations)}", stations, page,
+                                     lambda p: f"free:{p}", change)
     (edit(chat_id, mid, text, buttons) if mid else send(chat_id, text, buttons))
 
 
@@ -581,6 +703,8 @@ def search(chat_id, user, query):
     found = [s for s in approved_stations()
              if all(w in f"{s['name']} {s['address']} {s['city']} {s['services']}".lower().replace("ё", "е")
                     for w in words)]
+    # Сначала СТО из своего города
+    found.sort(key=lambda s: s["city"] != user["city"])
     if not words or not found:
         return send(chat_id, f"По запросу «{esc(query)}» ничего не нашлось. Попробуйте другую улицу или выберите город:",
                     [[btn("🏙 Выбрать город", "cities")]])
@@ -1170,6 +1294,7 @@ def admin_approve(chat_id, mid, user, sid):
 
 # Какие функции отвечают на текст в каждом шаге диалога
 TEXT_STEPS = {
+    "pf_name": pf_name, "pf_phone": pf_phone_text,
     "reg_bin": reg_bin, "reg_name": reg_name, "reg_phone": reg_phone_text,
     "bk_car": lambda c, u, d, t: booking_car(c, u, d, t),
     "bk_phone": booking_phone_text,

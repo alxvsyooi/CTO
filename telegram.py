@@ -143,7 +143,7 @@ def setup(public_url):
         {"command": "fav", "description": "Избранные СТО"},
         {"command": "my", "description": "Мои записи"},
         {"command": "app", "description": "Открыть приложение с картой"},
-        {"command": "role", "description": "Сменить роль: клиент / владелец"},
+        {"command": "profile", "description": "Профиль: имя, телефон, город, роль"},
         {"command": "password", "description": "Код для смены пароля на сайте"},
         {"command": "support", "description": "Связаться с поддержкой"},
         {"command": "help", "description": "Помощь"},

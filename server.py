@@ -155,7 +155,7 @@ def close_db(_):
         conn.close()
 
 
-USER_COLS = "id, phone, name, role, tg_id, tg_username, org_type, org_name, bot_mode"
+USER_COLS = "id, phone, name, role, tg_id, tg_username, org_type, org_name, bot_mode, city"
 
 
 def current_user():
@@ -227,7 +227,7 @@ def real_phone(p):
 def user_json(u):
     return {"id": u["id"], "phone": u["phone"] if real_phone(u["phone"]) else None,
             "name": u["name"], "role": u["role"], "tg": bool(u["tg_id"]),
-            "tg_username": u["tg_username"], "org_name": u["org_name"]}
+            "tg_username": u["tg_username"], "org_name": u["org_name"], "city": u["city"]}
 
 
 def app_url(path=""):
@@ -980,8 +980,9 @@ def notify_cancel_by_client(bid):
 
 def notify_admins(text, path="", extra=None):
     buttons = (extra or []) + (app_buttons("Открыть админку", path) or [])
-    for row in db().execute("SELECT tg_id FROM users WHERE role = 'admin' AND tg_id IS NOT NULL"):
-        tg.send(row["tg_id"], text, buttons or None)
+    ids = {r[0] for r in db().execute("SELECT tg_id FROM users WHERE role = 'admin' AND tg_id IS NOT NULL")}
+    for tg_id in ids | tg.admin_ids():
+        tg.send(tg_id, text, buttons or None)
 
 
 def notify_pending_station(sid):
