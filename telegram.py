@@ -158,6 +158,7 @@ def setup(public_url):
 def setup_support(public_url):
     """Настройка бота поддержки."""
     if not SUPPORT_TOKEN or not public_url:
+        log.info("Бот поддержки выключен: нет SUPPORT_BOT_TOKEN")
         return
     me = call("getMe", _token=SUPPORT_TOKEN)
     if not me:
