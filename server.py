@@ -1118,6 +1118,8 @@ import bot  # noqa: E402
 import support  # noqa: E402
 bot.S = support.S = sys.modules[__name__]
 tg.setup_in_background(PUBLIC_URL)
+import backup  # noqa: E402
+backup.start()  # ежедневная резервная копия базы в Telegram
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))

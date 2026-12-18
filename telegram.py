@@ -67,6 +67,48 @@ def call(method, _token=None, **params):
     return body.get("result")
 
 
+def send_document(chat_id, path, caption="", filename=None):
+    """Отправка файла (multipart/form-data). Возвращает сообщение или None."""
+    if not TOKEN:
+        return None
+    boundary = "----avto" + hashlib.md5(os.urandom(8)).hexdigest()
+    fields = {"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML"}
+    body = b""
+    for k, v in fields.items():
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").encode()
+    name = filename or os.path.basename(path)
+    with open(path, "rb") as f:
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"{name}\"\r\n"
+                 "Content-Type: application/octet-stream\r\n\r\n").encode() + f.read() + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    req = urllib.request.Request(f"{API_BASE}/bot{TOKEN}/sendDocument", data=body,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return json.loads(resp.read()).get("result")
+    except urllib.error.HTTPError as e:
+        try:
+            log.warning("Telegram sendDocument: %s", json.loads(e.read()).get("description"))
+        except Exception:
+            log.warning("Telegram sendDocument: %s", e)
+    except Exception as e:
+        log.warning("Telegram sendDocument: %s", e)
+    return None
+
+
+def download_file(file_id, max_size=20 * 1024 * 1024):
+    """Скачивает присланный боту файл. Возвращает байты или None."""
+    info = call("getFile", file_id=file_id)
+    if not info or not info.get("file_path") or (info.get("file_size") or 0) > max_size:
+        return None
+    try:
+        with urllib.request.urlopen(f"{API_BASE}/file/bot{TOKEN}/{info['file_path']}", timeout=120) as resp:
+            return resp.read(max_size + 1)[:max_size]
+    except Exception as e:
+        log.warning("Telegram download: %s", e)
+        return None
+
+
 def call_async(method, **params):
     """То же, но в фоне — чтобы не задерживать ответ пользователю."""
     if ENABLED:

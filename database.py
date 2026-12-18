@@ -82,6 +82,11 @@ CREATE TABLE IF NOT EXISTS password_codes (
 );
 
 -- Бот поддержки: какое сообщение у администратора от какого пользователя (для ответов реплаем)
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,                -- backup_chat, last_backup и т.п.
+    value TEXT
+);
+
 CREATE TABLE IF NOT EXISTS support_map (
     admin_chat INTEGER NOT NULL,
     admin_msg INTEGER NOT NULL,
@@ -102,8 +107,22 @@ CREATE TABLE IF NOT EXISTS bot_state (
 DEMO_PASSWORDS = {"77000000000": "admin123", "77010000001": "owner123", "77020000002": "client123"}
 
 
+def get_setting(conn, key):
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_setting(conn, key, value):
+    if value is None:
+        conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+    else:
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, str(value)))
+    conn.commit()
+
+
 def connect():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -122,6 +141,7 @@ def init_db(today):
 
 def migrate(conn):
     """Добавляет новые колонки в уже существующую базу (на сервере)."""
+    conn.executescript(SCHEMA)  # новые таблицы (например, после восстановления старой копии)
     cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
     for col, typ in (("org_type", "TEXT"), ("bin", "TEXT"), ("org_name", "TEXT"),
                      ("tg_id", "INTEGER"), ("tg_username", "TEXT"),

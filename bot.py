@@ -10,6 +10,10 @@ import json
 import re
 from datetime import date, timedelta
 
+import threading
+
+import backup
+import database
 import registry
 import telegram as tg
 
@@ -173,11 +177,100 @@ def handle_update(upd):
 
 
 def on_chat_member(m):
-    """Бота добавили в группу или канал — выходим."""
+    """Бота добавили в группу или канал. Из групп выходим всегда. Канал оставляем, только если
+    бота сделал администратором админ сервиса — туда будут приходить резервные копии."""
     chat = m.get("chat", {})
-    status = m.get("new_chat_member", {}).get("status")
-    if chat.get("type") != "private" and status in ("member", "administrator", "restricted"):
+    new = m.get("new_chat_member", {})
+    status = new.get("status")
+    if chat.get("type") == "private":
+        return
+    if status in ("left", "kicked"):
+        if str(chat.get("id")) == database.get_setting(db(), "backup_chat"):
+            database.set_setting(db(), "backup_chat", None)
+            S.notify_admins("⚠️ Бота убрали из канала резервных копий. Пока канал не подключён заново, "
+                            "копии будут приходить администраторам в личку.")
+        return
+    adder = (m.get("from") or {}).get("id")
+    if (chat.get("type") == "channel" and status == "administrator" and is_service_admin(adder)):
+        if not new.get("can_post_messages", True):
+            send(chat["id"], "Дайте боту право публиковать сообщения, чтобы он мог присылать копии.")
+            return send(adder, "⚠️ У бота в канале нет права публиковать сообщения. Включите его в правах администратора.")
+        old_chat = database.get_setting(db(), "backup_chat")
+        database.set_setting(db(), "backup_chat", chat["id"])
+        send(chat["id"], "✅ Канал подключён для резервных копий.\nКопия базы будет приходить сюда каждый день "
+                         f"в 0{backup.HOUR}:00 (время Казахстана). Первая — прямо сейчас.")
+        if old_chat and old_chat != str(chat["id"]):
+            tg.call_async("leaveChat", chat_id=old_chat)
+        send(adder, f"✅ Канал «{esc(chat.get('title') or '')}» подключён для резервных копий.")
+        return backup.send_backup_async("Первая копия")
+    if status in ("member", "administrator", "restricted"):
         tg.call("leaveChat", chat_id=chat["id"])
+
+
+def is_service_admin(tg_id):
+    if not tg_id:
+        return False
+    if tg_id in tg.admin_ids():
+        return True
+    return bool(db().execute("SELECT 1 FROM users WHERE tg_id = ? AND role = 'admin'", (tg_id,)).fetchone())
+
+
+# ---------- Резервные копии (админ) ----------
+
+def cmd_backup(chat_id, user):
+    if user["role"] != "admin":
+        return send(chat_id, "Команда только для администраторов.")
+    has_channel = database.get_setting(db(), "backup_chat")
+    send(chat_id, "💾 Делаю копию базы…" + ("" if has_channel else
+         "\n\nКанал для копий не подключён, пришлю сюда. Чтобы подключить: создайте закрытый канал "
+         "и добавьте туда бота администратором."))
+
+    def run():
+        where = backup.send_backup("Копия по запросу")
+        tg.send(chat_id, {"channel": "✅ Копия отправлена в канал.", "admins": "✅ Копия отправлена."}
+                .get(where, "❌ Не удалось отправить копию, подробности в логах."))
+    threading.Thread(target=run, daemon=True).start()
+
+
+RESTORE_HELP = ("♻️ <b>Восстановление базы</b>\n\nПерешлите сюда файл копии (avtoservis-….db.gz) "
+                "из канала. Бот спросит подтверждение.\n\n⚠️ Все текущие данные заменятся данными из копии. "
+                "Перед заменой бот сам сохранит копию текущей базы.")
+
+
+def on_document(chat_id, user, doc):
+    if user["role"] != "admin":
+        return send(chat_id, "Файлы боту присылать не нужно. Вопрос можно задать в поддержку: /support")
+    name = doc.get("file_name") or ""
+    if not (name.endswith(".db.gz") or name.endswith(".db")):
+        return send(chat_id, "Это не файл копии. " + RESTORE_HELP)
+    set_state(user["tg_id"], "restore", {"file_id": doc["file_id"], "name": name})
+    send(chat_id, f"♻️ Восстановить базу из файла <b>{esc(name)}</b>?\n\n"
+                  "⚠️ Все текущие пользователи, СТО и записи заменятся данными из этой копии. "
+                  "Перед заменой текущая база будет сохранена.",
+         [[btn("✅ Да, восстановить", "rs:yes")], [btn("✖ Отмена", "x")]])
+
+
+def do_restore(chat_id, mid, user):
+    if user["role"] != "admin":
+        return "Нет доступа"
+    state, data = get_state(user["tg_id"])
+    if state != "restore" or not data.get("file_id"):
+        return "Кнопка устарела"
+    clear_state(user["tg_id"])
+    edit(chat_id, mid, f"⏳ Восстанавливаю из {esc(data['name'])}…")
+
+    def run():
+        raw = tg.download_file(data["file_id"])
+        if raw is None:
+            return tg.send(chat_id, "❌ Не удалось скачать файл (Telegram отдаёт ботам файлы до 20 МБ).")
+        ok, res = backup.restore(raw)
+        if not ok:
+            return tg.send(chat_id, f"❌ Не восстановлено: {res}. Текущая база не изменена.")
+        tg.send(chat_id, f"✅ База восстановлена.\nПользователей: {res['users']}, СТО: {res['stations']}, "
+                         f"записей: {res['bookings']}.\n\nЕсли что-то не так — пришлите файл "
+                         "«Копия перед восстановлением» так же, он вернёт всё как было.")
+    threading.Thread(target=run, daemon=True).start()
+    return "Начато"
 
 
 # ---------- Меню и роли ----------
@@ -257,6 +350,8 @@ def on_message(msg):
         return on_contact(msg, user, state, data)
     if "location" in msg:
         return on_location(msg, user, state, data)
+    if "document" in msg:
+        return on_document(chat_id, user, msg["document"])
 
     text = (msg.get("text") or "").strip()
     if not text:
@@ -286,6 +381,10 @@ def on_message(msg):
             return send(chat_id, "Использование: <code>/checkbin 123456789012</code>")
         send(chat_id, "🔎 Проверяю…")
         return send(chat_id, esc(registry.lookup(code)["text"]))
+    if cmd == "/backup":
+        return cmd_backup(chat_id, user)
+    if cmd == "/restore":
+        return send(chat_id, RESTORE_HELP if user["role"] == "admin" else "Команда только для администраторов.")
     if cmd == "/resetrole":
         return admin_reset_role(chat_id, user, text.split()[1:])
     if cmd == "/cancel" or text.lower() in ("отмена", "✖ отмена"):
@@ -396,7 +495,9 @@ def on_callback(cq):
     parts = data.split(":")
     head = parts[0]
     try:
-        if head == "role":
+        if head == "rs":
+            note = do_restore(chat_id, mid, user)
+        elif head == "role":
             note = choose_role(chat_id, user, parts[1])
         elif head == "pf":
             note = profile_action(chat_id, mid, user, parts[1] if len(parts) > 1 else "")
@@ -512,7 +613,8 @@ def profile(chat_id, user, mid=None):
                [btn("📱 Телефон", "pf:phone")]]
     if user["role"] == "admin":  # переключаться между меню может только администратор
         buttons.append([btn("👤 Меню клиента", "role:client") if owner_mode else btn("🔧 Меню владельца", "role:owner")])
-        lines.append("\n<i>Админ: /resetrole телефон или ID — сбросить роль, /checkbin БИН — проверить по реестру</i>")
+        lines.append("\n<i>Админ: /resetrole телефон или ID — сбросить роль, /checkbin БИН — проверить по реестру, "
+                     "/backup — копия базы сейчас, /restore — восстановление</i>")
     else:
         lines.append("<i>Сменить роль — через поддержку (/support).</i>")
     (edit(chat_id, mid, "\n".join(lines), buttons) if mid else send(chat_id, "\n".join(lines), buttons))
