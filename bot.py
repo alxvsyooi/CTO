@@ -237,6 +237,50 @@ RESTORE_HELP = ("♻️ <b>Восстановление базы</b>\n\nПере
                 "Перед заменой бот сам сохранит копию текущей базы.")
 
 
+def cmd_wipe(chat_id, user):
+    if user["role"] != "admin":
+        return send(chat_id, "Команда только для администраторов.")
+    c = {t: db().execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("users", "stations", "bookings")}
+    set_state(user["tg_id"], "wipe", {})
+    send(chat_id, "🧹 <b>Полная очистка базы</b>\n\nБудет удалено:\n"
+                  f"• пользователи: {c['users'] - 1} (останется только ваш аккаунт)\n"
+                  f"• СТО: {c['stations']}\n• записи: {c['bookings']}\n"
+                  "• избранное, коды, переписка поддержки\n\n"
+                  "Сначала бот отправит копию текущей базы. Если копия не уйдёт — очистки не будет.",
+         [[btn("🧹 Да, удалить всё", "wp:yes")], [btn("✖ Отмена", "x")]])
+
+
+def do_wipe(chat_id, mid, user):
+    if user["role"] != "admin":
+        return "Нет доступа"
+    state, _ = get_state(user["tg_id"])
+    if state != "wipe":
+        return "Кнопка устарела"
+    clear_state(user["tg_id"])
+    edit(chat_id, mid, "⏳ Сохраняю копию и очищаю…")
+    uid = user["id"]
+
+    def run():
+        if not backup.send_backup("Копия перед очисткой"):
+            return tg.send(chat_id, "❌ Копию отправить не удалось — очистка отменена, ничего не удалено.")
+        with backup.LOCK:
+            conn = database.connect()
+            conn.execute("PRAGMA foreign_keys = OFF")
+            for t in ("bookings", "favorites", "stations", "password_codes", "support_map",
+                      "bot_state", "rate_limits"):
+                conn.execute(f"DELETE FROM {t}")
+            conn.execute("DELETE FROM users WHERE id != ?", (uid,))
+            conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (uid,))
+            conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('stations', 'bookings')")
+            conn.commit()
+            conn.execute("VACUUM")
+            conn.close()
+        tg.send(chat_id, "✅ База очищена. Остался только ваш аккаунт (администратор).\n"
+                         "Вернуть всё: переслать боту файл «Копия перед очисткой».")
+    threading.Thread(target=run, daemon=True).start()
+    return "Начато"
+
+
 def on_document(chat_id, user, doc):
     if user["role"] != "admin":
         return send(chat_id, "Файлы боту присылать не нужно. Вопрос можно задать в поддержку: /support")
@@ -383,6 +427,8 @@ def on_message(msg):
         return send(chat_id, esc(registry.lookup(code)["text"]))
     if cmd == "/backup":
         return cmd_backup(chat_id, user)
+    if cmd == "/wipe":
+        return cmd_wipe(chat_id, user)
     if cmd == "/restore":
         return send(chat_id, RESTORE_HELP if user["role"] == "admin" else "Команда только для администраторов.")
     if cmd == "/resetrole":
@@ -495,7 +541,9 @@ def on_callback(cq):
     parts = data.split(":")
     head = parts[0]
     try:
-        if head == "rs":
+        if head == "wp":
+            note = do_wipe(chat_id, mid, user)
+        elif head == "rs":
             note = do_restore(chat_id, mid, user)
         elif head == "role":
             note = choose_role(chat_id, user, parts[1])
